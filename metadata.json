@@ -1,0 +1,6 @@
+{
+  "name": "بنکدار آنلاین V27 — موتور بکتست و مدیریت سبد بورس تهران",
+  "description": "پلتفرم کوانت بورس تهران (TSETMC) شامل موتور بکتست بدون نشت آینده، داشبورد کنترل استراتژی، پنل زنده حساب (PMS) و خروجی کد Colab.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
