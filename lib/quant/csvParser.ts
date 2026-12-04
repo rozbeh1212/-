@@ -118,13 +118,74 @@ function dedupeAndSortByDate<T extends { date: string }>(rows: T[]): T[] {
   return Array.from(map.values()).sort((a, b) => a.date.localeCompare(b.date));
 }
 
-export function parsePriceCsv(csvText: string): RawPriceRow[] {
+/**
+ * Finds the first non-empty, non-comment CSV header line (skipping leading `# ...` or `// ...` metadata lines).
+ */
+export function extractCsvHeaderInfo(csvText: string): {
+  lines: string[];
+  headerIndex: number;
+  headerLine: string;
+} {
   const clean = stripBom(csvText).trim();
-  if (!clean) return [];
+  if (!clean) {
+    return { lines: [], headerIndex: -1, headerLine: '' };
+  }
   const lines = clean.split(/\r?\n/);
-  if (lines.length < 2) return [];
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (!trimmed) continue;
+    if (trimmed.startsWith('#') || trimmed.startsWith('//')) continue;
+    return {
+      lines,
+      headerIndex: i,
+      headerLine: normalizePersianText(trimmed).toLowerCase(),
+    };
+  }
+  return { lines, headerIndex: -1, headerLine: '' };
+}
 
-  const header = splitCsvLine(lines[0]).map((h) => normalizePersianText(h).toLowerCase());
+export type CsvFileKind = 'PRICE' | 'OWN' | 'MACRO' | 'UNKNOWN';
+
+/**
+ * Classifies a CSV file by inspecting its true header row (ignoring leading `# ticker:` comment lines).
+ */
+export function classifyCsvText(csvText: string): CsvFileKind {
+  const { headerIndex, headerLine } = extractCsvHeaderInfo(csvText);
+  if (headerIndex < 0 || !headerLine) return 'UNKNOWN';
+  if (
+    headerLine.includes('adj final') ||
+    (headerLine.includes('j-date') && headerLine.includes('close')) ||
+    (headerLine.includes('date') && headerLine.includes('close') && headerLine.includes('volume')) ||
+    (headerLine.includes('date') && headerLine.includes('close'))
+  ) {
+    return 'PRICE';
+  }
+  if (headerLine.includes('retail_buy_vol') || headerLine.includes('inst_buy_vol')) {
+    return 'OWN';
+  }
+  if (
+    headerLine.includes('date') &&
+    (headerLine.includes('cpi') ||
+      headerLine.includes('akhza') ||
+      headerLine.includes('fx') ||
+      headerLine.includes('usd') ||
+      headerLine.includes('nima') ||
+      headerLine.includes('gas') ||
+      headerLine.includes('crack') ||
+      headerLine.includes('تورم') ||
+      headerLine.includes('اخزا') ||
+      headerLine.includes('دلار'))
+  ) {
+    return 'MACRO';
+  }
+  return 'UNKNOWN';
+}
+
+export function parsePriceCsv(csvText: string): RawPriceRow[] {
+  const { lines, headerIndex } = extractCsvHeaderInfo(csvText);
+  if (headerIndex < 0 || lines.length <= headerIndex + 1) return [];
+
+  const header = splitCsvLine(lines[headerIndex]).map((h) => normalizePersianText(h).toLowerCase());
   const idx = {
     jDate: header.findIndex((h) => h.includes('j-date') || h === 'jdate' || h === 'jalali'),
     date: header.findIndex((h) => h === 'date' || h === 'timestamp'),
@@ -136,12 +197,15 @@ export function parsePriceCsv(csvText: string): RawPriceRow[] {
     adjFinal: header.findIndex((h) => h.includes('adj')),
     volume: header.findIndex((h) => h === 'volume' || h === 'vol'),
     value: header.findIndex((h) => h === 'value' || h === 'val'),
+    nav: header.findIndex(
+      (h) => h === 'nav' || h === 'inav' || h === 'predtran' || h === 'cancel_nav' || h === 'ابطال'
+    ),
   };
 
   if (idx.date < 0 && idx.jDate < 0) return [];
 
   const rows: RawPriceRow[] = [];
-  for (let i = 1; i < lines.length; i++) {
+  for (let i = headerIndex + 1; i < lines.length; i++) {
     const line = lines[i].trim();
     if (!line) continue;
     const cols = splitCsvLine(line);
@@ -183,6 +247,9 @@ export function parsePriceCsv(csvText: string): RawPriceRow[] {
     const rawJDate = idx.jDate >= 0 ? normalizeDateStr(cols[idx.jDate] ?? '') : '';
     const jDate = /^\d{4}-\d{2}-\d{2}$/.test(rawJDate) ? rawJDate : isoDateToJalali(date);
 
+    const rawNav = idx.nav >= 0 ? parseCsvNumber(cols[idx.nav]) : Number.NaN;
+    const nav = Number.isFinite(rawNav) && rawNav > 0 ? rawNav : undefined;
+
     rows.push({
       jDate,
       date,
@@ -194,6 +261,7 @@ export function parsePriceCsv(csvText: string): RawPriceRow[] {
       adjFinal,
       volume,
       value,
+      ...(nav !== undefined ? { nav } : {}),
     });
   }
 
@@ -201,12 +269,10 @@ export function parsePriceCsv(csvText: string): RawPriceRow[] {
 }
 
 export function parseOwnCsv(csvText: string): RawOwnRow[] {
-  const clean = stripBom(csvText).trim();
-  if (!clean) return [];
-  const lines = clean.split(/\r?\n/);
-  if (lines.length < 2) return [];
+  const { lines, headerIndex } = extractCsvHeaderInfo(csvText);
+  if (headerIndex < 0 || lines.length <= headerIndex + 1) return [];
 
-  const header = splitCsvLine(lines[0]).map((h) => h.trim().toLowerCase());
+  const header = splitCsvLine(lines[headerIndex]).map((h) => h.trim().toLowerCase());
   const idx = {
     date: header.findIndex((h) => h === 'date'),
     retailBuyCount: header.findIndex((h) => h === 'retail_buy_count'),
@@ -227,7 +293,7 @@ export function parseOwnCsv(csvText: string): RawOwnRow[] {
   };
 
   const rows: RawOwnRow[] = [];
-  for (let i = 1; i < lines.length; i++) {
+  for (let i = headerIndex + 1; i < lines.length; i++) {
     const line = lines[i].trim();
     if (!line) continue;
     const cols = splitCsvLine(line);
@@ -251,23 +317,45 @@ export function parseOwnCsv(csvText: string): RawOwnRow[] {
 }
 
 export function parseMacroCsv(csvText: string, fileName: string): RealMacroDataset | null {
-  const clean = stripBom(csvText).trim();
-  if (!clean) return null;
-  const lines = clean.split(/\r?\n/);
-  if (lines.length < 2) return null;
+  const { lines, headerIndex } = extractCsvHeaderInfo(csvText);
+  if (headerIndex < 0 || lines.length <= headerIndex + 1) return null;
 
-  const header = splitCsvLine(lines[0]).map((h) => normalizePersianText(h).toLowerCase());
-  const dateIdx = header.findIndex((h) => h === 'date' || h.includes('date'));
-  const jDateIdx = header.findIndex((h) => h.includes('j-date') || h === 'jdate');
+  const header = splitCsvLine(lines[headerIndex]).map((h) => normalizePersianText(h).toLowerCase());
+  const jDateIdx = header.findIndex((h) => h.includes('j-date') || h === 'jdate' || h === 'jalali');
+  let dateIdx = header.findIndex(
+    (h) => h === 'date' || h === 'timestamp' || h === 'g-date' || h === 'gdate'
+  );
+  if (dateIdx < 0) {
+    dateIdx = header.findIndex(
+      (h) => h.includes('date') && !h.includes('j-date') && !h.includes('jdate') && !h.includes('jalali')
+    );
+  }
   const cpiIdx = header.findIndex((h) => h.includes('cpi') || h.includes('تورم'));
   const akhzaIdx = header.findIndex((h) => h.includes('akhza') || h.includes('اخزا') || h.includes('rate'));
-  const fxIdx = header.findIndex(
-    (h) => h.includes('fx') || h.includes('usd') || h.includes('nima') || h.includes('دلار')
+  const usdFreeIdx = header.findIndex(
+    (h) =>
+      h.includes('usd_free') ||
+      h.includes('usdfree') ||
+      h.includes('free_usd') ||
+      h.includes('آزاد')
   );
+  let fxIdx = header.findIndex(
+    (h, idx) =>
+      idx !== usdFreeIdx &&
+      (h === 'fx' || h.includes('nima') || h.includes('توافق') || h.includes('fx'))
+  );
+  if (fxIdx < 0) {
+    fxIdx = header.findIndex(
+      (h, idx) => idx !== usdFreeIdx && (h.includes('usd') || h.includes('دلار'))
+    );
+  }
   const gasIdx = header.findIndex((h) => h.includes('gas') || h.includes('گاز'));
   const crackIdx = header.findIndex((h) => h.includes('crack') || h.includes('کرک'));
 
-  if (dateIdx < 0 || (cpiIdx < 0 && akhzaIdx < 0 && fxIdx < 0 && gasIdx < 0 && crackIdx < 0)) {
+  if (
+    dateIdx < 0 ||
+    (cpiIdx < 0 && akhzaIdx < 0 && fxIdx < 0 && usdFreeIdx < 0 && gasIdx < 0 && crackIdx < 0)
+  ) {
     return null;
   }
 
@@ -278,41 +366,46 @@ export function parseMacroCsv(csvText: string, fileName: string): RealMacroDatas
   };
 
   const bars: MacroBar[] = [];
-  for (let i = 1; i < lines.length; i++) {
+  for (let i = headerIndex + 1; i < lines.length; i++) {
     const line = lines[i].trim();
-    if (!line) continue;
+    if (!line || line.startsWith('#') || line.startsWith('//')) continue;
     const cols = splitCsvLine(line);
     const date = normalizeDateStr(cols[dateIdx] ?? '');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
     const rawJ = jDateIdx >= 0 ? normalizeDateStr(cols[jDateIdx] ?? '') : '';
     const jDate = /^\d{4}-\d{2}-\d{2}$/.test(rawJ) ? rawJ : isoDateToJalali(date);
-    const akhzaVal = safeVal(akhzaIdx, cols);
+    const rawAkhza = safeVal(akhzaIdx, cols);
+    const akhzaVal = rawAkhza > 1.5 ? rawAkhza / 100 : rawAkhza;
+    const fxVal = safeVal(fxIdx, cols);
+    const usdFreeVal = safeVal(usdFreeIdx, cols);
     bars.push({
       date,
       jDate,
       cpiIndex: safeVal(cpiIdx, cols),
       akhzaAnnualRate: akhzaVal,
       fixedIncomeEtfRate: akhzaVal > 0 ? Math.max(0.15, akhzaVal - 0.015) : 0,
-      usdFxRate: safeVal(fxIdx, cols),
+      usdFxRate: fxVal > 0 ? fxVal : usdFreeVal,
+      ...(usdFreeVal > 0 ? { usdFreeRate: usdFreeVal } : {}),
       gasFeedstockUsd: safeVal(gasIdx, cols),
       crackSpreadUsd: safeVal(crackIdx, cols),
     });
   }
 
   const deduped = dedupeAndSortByDate(bars);
+  const effectiveFxIdx = fxIdx >= 0 ? fxIdx : usdFreeIdx;
   return {
     bars: deduped,
     fileNames: {
       cpi: cpiIdx >= 0 ? fileName : undefined,
       akhza: akhzaIdx >= 0 ? fileName : undefined,
-      fx: fxIdx >= 0 ? fileName : undefined,
+      fx: effectiveFxIdx >= 0 ? fileName : undefined,
       gas: gasIdx >= 0 ? fileName : undefined,
       crack: crackIdx >= 0 ? fileName : undefined,
     },
     availability: {
       cpi: cpiIdx >= 0 && deduped.some((b) => b.cpiIndex > 0),
       akhza: akhzaIdx >= 0 && deduped.some((b) => b.akhzaAnnualRate > 0),
-      fx: fxIdx >= 0 && deduped.some((b) => b.usdFxRate > 0),
+      fx: effectiveFxIdx >= 0 && deduped.some((b) => b.usdFxRate > 0),
       gas: gasIdx >= 0 && deduped.some((b) => b.gasFeedstockUsd > 0),
       crack: crackIdx >= 0 && deduped.some((b) => b.crackSpreadUsd > 0),
     },
@@ -603,6 +696,35 @@ const KNOWN_FILENAME_ALIASES: Record<string, string> = {
   saharkhiz: 'سافرون',
   نهال: 'نهال',
   nahal: 'نهال',
+  // Verified Iranian Silver ETFs & IME Silver Bullion Certificate (Group 7)
+  نقران: 'نقران',
+  noghran: 'نقران',
+  سیلور: 'سیلور',
+  silver: 'سیلور',
+  نقرآبی: 'نقرآبی',
+  noghrabi: 'نقرآبی',
+  نقرما: 'نقرما',
+  noghrma: 'نقرما',
+  نقراتی: 'نقراتی',
+  noghrati: 'نقراتی',
+  سیمین: 'سیمین',
+  simin: 'سیمین',
+  نقره: 'نقره',
+  noghreh: 'نقره',
+  noghre: 'نقره',
+  ماه: 'ماه',
+  آرژان: 'آرژان',
+  arzhan: 'آرژان',
+  سیوان: 'سیوان',
+  sivan: 'سیوان',
+  سپید: 'سپید',
+  sepid: 'سپید',
+  ناب: 'ناب',
+  شمس: 'شمس',
+  shams: 'شمس',
+  silverbar: 'SilverBar',
+  cd1sib0001: 'SilverBar',
+  'شمش نقره': 'SilverBar',
 };
 
 export function resolveCanonicalSymbol(rawSym: string): string {
@@ -898,21 +1020,16 @@ export async function parseZipArchive(buffer: ArrayBuffer): Promise<ZipParseOutp
     if (!lowerName.endsWith('.csv')) continue;
 
     const content = await entry.async('string');
-    const firstLine = normalizePersianText(
-      stripBom(content).split(/\r?\n/)[0] ?? ''
-    ).toLowerCase();
+    const kind = classifyCsvText(content);
 
-    if (
-      (firstLine.includes('j-date') && firstLine.includes('adj final')) ||
-      (firstLine.includes('date') && firstLine.includes('close') && firstLine.includes('volume'))
-    ) {
+    if (kind === 'PRICE') {
       const sym = inferSymbolFromCsvContent(content, baseName);
       const existing = priceFiles.get(sym);
       if (!existing || content.length > existing.csv.length) {
         priceFiles.set(sym, { csv: content, fileName: baseName });
       }
       matchedFiles.push(`${baseName} -> PRICE (${sym})`);
-    } else if (firstLine.includes('retail_buy_vol') && firstLine.includes('inst_buy_vol')) {
+    } else if (kind === 'OWN') {
       const sym = inferSymbolFromCsvContent(content, baseName);
       const existing = ownFiles.get(sym);
       if (!existing || content.length > existing.csv.length) {
@@ -933,6 +1050,7 @@ export async function parseZipArchive(buffer: ArrayBuffer): Promise<ZipParseOutp
   const parsedSymbols: Record<string, RealUploadedSymbolEntry> = {};
   for (const [sym, priceEntry] of priceFiles.entries()) {
     const pRows = parsePriceCsv(priceEntry.csv);
+    if (pRows.length === 0) continue;
     const ownEntry = ownFiles.get(sym);
     const oRows = ownEntry ? parseOwnCsv(ownEntry.csv) : [];
     parsedSymbols[sym] = {

@@ -7,6 +7,7 @@ import {
   buildChainLinkedGoldBenchmarkSeries,
   computeAkhzaDynamic6040Target,
   evaluateFxGapMacroSignal,
+  evaluateGoldBubbleArbitrageOpportunity,
   GOLD_ETF_BACKING_STYLE,
   LEVERAGED_BUBBLE_HARD_GUARD_PCT,
   MarketFlow5DSnapshot,
@@ -14,17 +15,29 @@ import {
 export {
   buildChainLinkedGoldBenchmarkSeries,
   computeAssetVsGoldSma90Lag,
+  computeCausalGoldEtfBubbleMatrix,
   computeLaplaceBpr3D,
   computeLaplaceBpr3DFromDays,
+  evaluateGoldBubbleArbitrageOpportunity,
   isV314CuratedBourseSymbol,
   V314_CURATED_EXPORT_LEADERS,
   V314_ELITE_SECTOR_ETFS,
   V314_EXCLUDED_LAGGARDS,
+  V315_GOLD_ARB_COOLDOWN_DAYS,
+  V315_GOLD_ARB_MIN_SPREAD_PCT,
+  V315_GOLD_ARB_SYMBOL_SET,
+  V315_GOLD_ARB_SYMBOLS,
+  V315_GOLD_EXTREME_BLOWOFF_PCT,
 } from './iranMarketIntel';
 export type {
+  CausalGoldBubbleMatrix,
+  CausalGoldEtfSeriesInput,
+  GoldArbCandidateSnapshot,
+  GoldBubbleArbitrageRecommendation,
   LaplaceBpr3DInputDay,
   LaplaceBpr3DResult,
 } from './iranMarketIntel';
+import type { GoldBubbleArbitrageRecommendation } from './iranMarketIntel';
 import { isoDateToJalali, TradingCalendarDay } from './jalali';
 import {
   buildRealMacroDataset,
@@ -35,6 +48,29 @@ import { convertCsvBarsRialToToman } from './persianFormat';
 import { solveMarkowitzWeights } from './portfolioOptimization';
 import { runV30Backtest, V30MajmaStatus } from './v30Engine';
 import { TsetmcTickerQuote } from './tsetmcService';
+import { detectLoadedSilverSymbols } from './unifiedArbiter';
+export {
+  computeCausalGsrAtIndex,
+  computeCausalLevyLagVsLeaderAtIndex,
+  computeUnifiedSignalScore,
+  detectLoadedSilverSymbols,
+  evaluateSilverNavArbitrageSwitch,
+  isSilverSymbol,
+  rankUnifiedBuyCandidates,
+  SILVER_NAV_ARB_COOLDOWN_DAYS,
+  SILVER_NAV_ARB_MIN_SPREAD_PCT,
+  SILVER_SLEEVE_MAX_WEIGHT,
+  SILVER_SLEEVE_SINGLE_WEIGHT,
+  VERIFIED_SILVER_SYMBOL_SET,
+} from './unifiedArbiter';
+export type {
+  CausalGsrPoint,
+  SilverNavArbitrageDecision,
+  SilverPeerQuoteSnapshot,
+  UnifiedSignalScoreBreakdown,
+  UnifiedSignalScoreInput,
+  UnifiedSignalScoreResult,
+} from './unifiedArbiter';
 import {
   evaluateBankerV31Signals,
   runV31Backtest,
@@ -184,6 +220,7 @@ export interface PrecomputedMarket {
   goldBenchmarkSymbol: string | null;
   goldBenchmarkMode: string;
   loadedGoldEtfs: string[];
+  loadedSilverEtfs: string[];
   goldEtfComparisons: GoldEtfComparisonItem[];
   fixedIncomeYieldSummary: FixedIncomeYieldSummary;
   quantMetadata?: QuantPackageMetadata;
@@ -477,6 +514,7 @@ export function prepareMarketContext(
   }
 
   const loadedGoldEtfs = GOLD_ETF_SYMBOLS.filter((s) => (datasets[s]?.length ?? 0) > 0);
+  const loadedSilverEtfs = detectLoadedSilverSymbols(datasets);
   const requestedMode = options.goldBenchmarkMode ?? 'AUTO';
   let goldBenchmarkSymbol: string | null = null;
   let effectiveGoldBars: SanitizedBar[] = [];
@@ -936,6 +974,7 @@ export function prepareMarketContext(
     goldBenchmarkSymbol,
     goldBenchmarkMode: requestedMode,
     loadedGoldEtfs: [...loadedGoldEtfs],
+    loadedSilverEtfs: [...loadedSilverEtfs],
     goldEtfComparisons,
     fixedIncomeYieldSummary,
     quantMetadata: options.quantMetadata,
@@ -2788,7 +2827,7 @@ export function runBacktest(
 }
 
 // ============================================================================
-// BANKER ONLINE V31.4 — LIVE BROKERAGE PLANNER (100% BACKTEST-TO-LIVE PARITY)
+// BANKER ONLINE V31.5 — LIVE BROKERAGE PLANNER (100% BACKTEST-TO-LIVE PARITY)
 // ============================================================================
 
 export interface RealOpenPositionInput {
@@ -2802,7 +2841,9 @@ export interface RealOpenPositionInput {
 }
 
 export interface RealPortfolioInput {
-  goldHoldingsToman: number; // current real value in عیار/کهربا
+  goldHoldingsToman: number; // current real value in عیار/کهربا/لوتوس/طلا
+  /** Optional currently held Gold ETF symbol for V31.5 Cross-Gold NAV Bubble Arbitrage */
+  heldGoldSymbol?: string;
   akhzaHoldingsToman: number; // current real value in افران/یاقوت/کارا
   openPositions: RealOpenPositionInput[];
 }
@@ -2887,14 +2928,17 @@ export interface LiveBrokeragePlan {
     bourseAndSaffronPct: number;
   };
   targetWeights: {
-    goldPct: 60;
-    akhzaPct: 15;
+    goldPct: 65;
+    akhzaPct: 10;
     bourseAndSaffronPct: 25;
-    goldHardFloorPct: 45;
-    akhzaHardFloorPct: 10;
-    akhzaSoftCapPct: 20;
-    goldUpperBandPct: 75;
+    goldHardFloorPct: 50;
+    akhzaHardFloorPct: 5;
+    akhzaSoftCapPct: 15;
+    goldUpperBandPct: 80;
   };
+  /** V31.5 Cross-Gold-ETF NAV Bubble Arbitrage recommendation (عیار / کهربا / لوتوس / طلا) */
+  goldBubbleArbitrageRecommendation: GoldBubbleArbitrageRecommendation | null;
+  heldGoldSymbol: string;
   positionStatuses: LiveBrokeragePositionStatus[];
   tomorrowOrders: LiveBrokerageOrder[];
   blockedWarningsFa: string[];
@@ -3038,7 +3082,7 @@ function buildSignalWarningsFa(sig: V31SignalRecord | undefined): string[] {
 }
 
 /**
- * PURE LIVE BROKERAGE EXECUTION PLANNER — BANKER ONLINE V31.4 GOLD-HOME
+ * PURE LIVE BROKERAGE EXECUTION PLANNER — BANKER ONLINE V31.5 GOLD-ARB
  * Runs the exact causal `evaluateBankerV31Signals(ctx, lastDateIdx, activeCheckboxes, ...)`
  * on the user's real brokerage holdings to guarantee 100% Backtest-to-Live Parity.
  */
@@ -3054,6 +3098,9 @@ export function generateLiveBrokeragePlan(
     0,
     Number.isFinite(realPortfolio?.goldHoldingsToman) ? realPortfolio.goldHoldingsToman : 0
   );
+  const heldGoldSymbolInput = realPortfolio?.heldGoldSymbol
+    ? resolveCanonicalSymbol(realPortfolio.heldGoldSymbol)
+    : undefined;
   const akhzaHoldingsToman = Math.max(
     0,
     Number.isFinite(realPortfolio?.akhzaHoldingsToman) ? realPortfolio.akhzaHoldingsToman : 0
@@ -3063,13 +3110,13 @@ export function generateLiveBrokeragePlan(
     : [];
 
   const targetWeights = {
-    goldPct: 60 as const,
-    akhzaPct: 15 as const,
+    goldPct: 65 as const,
+    akhzaPct: 10 as const,
     bourseAndSaffronPct: 25 as const,
-    goldHardFloorPct: 45 as const,
-    akhzaHardFloorPct: 10 as const,
-    akhzaSoftCapPct: 20 as const,
-    goldUpperBandPct: 75 as const,
+    goldHardFloorPct: 50 as const,
+    akhzaHardFloorPct: 5 as const,
+    akhzaSoftCapPct: 15 as const,
+    goldUpperBandPct: 80 as const,
   };
 
   // Strict Real-Data Gate (ONLY_REAL_UPLOADED_DATA = True)
@@ -3105,6 +3152,8 @@ export function generateLiveBrokeragePlan(
       bourseAndSaffronPct: bPct,
       currentWeights: { goldPct: gPct, akhzaPct: aPct, bourseAndSaffronPct: bPct },
       targetWeights,
+      goldBubbleArbitrageRecommendation: null,
+      heldGoldSymbol: heldGoldSymbolInput ?? 'عیار',
       positionStatuses: [],
       tomorrowOrders: [],
       blockedWarningsFa: [],
@@ -3266,6 +3315,7 @@ export function generateLiveBrokeragePlan(
   }
 
   // Call the EXACT SAME causal signal function used by historical backtests (100% Backtest-to-Live Parity)
+  const resolvedHeldGoldSym = heldGoldSymbolInput ?? ctx.goldBenchmarkSymbol;
   const dayEval = evaluateBankerV31Signals(ctx, resolvedIdx, checkboxes, {
     totalEquityOverride: Math.max(1_000_000, totalRealEquityToman),
     minOrderFloorOverride: effectiveOrderFloorToman,
@@ -3279,17 +3329,47 @@ export function generateLiveBrokeragePlan(
     signalBySym.set(sig.symbol, sig);
   }
 
-  // Preferred bullion gold symbol (lowest NAV bubble among عیار / کهربا / core gold signals)
+  // Preferred lowest-bubble liquid Gold ETF for buys, and user's held Gold ETF for sells
   const coreGoldSignals = dayEval.signals
     .filter((s) => s.bucket === 'CORE_GOLD_SHIELD')
     .sort((a, b) => a.navDiscountPct - b.navDiscountPct);
-  const preferredGoldSig =
-    coreGoldSignals.find((s) => s.symbol === 'عیار' || s.symbol === 'کهربا') ??
+  const lowestBubbleGoldSig =
+    coreGoldSignals.find((s) => s.queueStatus !== 'LIMIT_UP_LOCK') ??
     coreGoldSignals[0] ??
     signalBySym.get(ctx.goldBenchmarkSymbol);
+  const heldGoldSig =
+    signalBySym.get(resolvedHeldGoldSym) ??
+    coreGoldSignals.find((s) => s.symbol === 'عیار' || s.symbol === 'کهربا') ??
+    lowestBubbleGoldSig;
+  const preferredGoldSig = lowestBubbleGoldSig ?? heldGoldSig;
   const preferredGoldSym = preferredGoldSig?.symbol ?? ctx.goldBenchmarkSymbol;
   const preferredGoldPrice = preferredGoldSig?.priceToman ?? 0;
+  const heldGoldSym = heldGoldSig?.symbol ?? resolvedHeldGoldSym;
+  const heldGoldPrice = heldGoldSig?.priceToman ?? preferredGoldPrice;
   const goldBubblePct = preferredGoldSig?.navDiscountPct ?? dayEval.macro.goldNavBubblePct ?? 0;
+  const allActiveGoldBlowoff18 = goldBubblePct >= 18;
+  const heldGoldBacking = GOLD_ETF_BACKING_STYLE[heldGoldSym]?.style;
+  const goldArbCandidates = coreGoldSignals
+    .filter((s) => {
+      if (!heldGoldBacking) return true;
+      const peerBacking = GOLD_ETF_BACKING_STYLE[s.symbol]?.style;
+      return !peerBacking || peerBacking === heldGoldBacking;
+    })
+    .map((s) => ({
+      symbol: s.symbol,
+      priceToman: s.priceToman,
+      relBubblePct: s.navDiscountPct,
+      absBubblePct: s.navDiscountPct,
+      adtv20Toman: s.adtv20Toman,
+      isLimitUpLocked: s.queueStatus === 'LIMIT_UP_LOCK',
+      isLimitDownLocked: s.queueStatus === 'LIMIT_DOWN_LOCK',
+      isHalted: false,
+    }));
+  const goldArbRec = evaluateGoldBubbleArbitrageOpportunity({
+    heldSymbol: heldGoldSym,
+    candidates: goldArbCandidates,
+    minOrderFloorToman: effectiveOrderFloorToman,
+  });
 
   // 1. Evaluate every open real position -> positionStatuses
   const positionStatuses: LiveBrokeragePositionStatus[] = resolvedPositions.map((rp) => {
@@ -3466,18 +3546,18 @@ export function generateLiveBrokeragePlan(
       else currentBourseVal = Math.max(0, currentBourseVal - amountToman);
     }
 
-    const akhzaShortfall = Math.max(0, totalRealEquityToman * 0.15 - projectedAkhza);
+    const akhzaShortfall = Math.max(0, totalRealEquityToman * 0.1 - projectedAkhza);
     const toAkhza = Math.min(amountToman, akhzaShortfall);
     const toGold = Math.max(0, amountToman - toAkhza);
     projectedAkhza += toAkhza;
 
-    let returnDestinationFa = 'تکمیل اخزا تا ۱۵٪';
-    if (toGold > 0 && checkboxes.enableCoreBullionGold && goldBubblePct <= 8.0) {
+    let returnDestinationFa = 'تکمیل اخزا تا ۱۰٪';
+    if (toGold > 0 && checkboxes.enableCoreBullionGold && !allActiveGoldBlowoff18) {
       projectedGoldReturnPool += toGold;
-      returnDestinationFa = 'بازگشت مستقیم به طلای شمش';
+      returnDestinationFa = `بازگشت مستقیم به کم‌حباب‌ترین طلا (${preferredGoldSym})`;
     } else {
       projectedAkhza += toGold;
-      returnDestinationFa = 'تکمیل اخزا تا ۱۵٪';
+      returnDestinationFa = 'تکمیل اخزا تا ۱۰٪';
     }
 
     tomorrowOrders.push({
@@ -3502,13 +3582,13 @@ export function generateLiveBrokeragePlan(
 
   // Group B: BUY orders from evaluateBankerV31Signals entrySignals (Buckets 3, 4, and optional Bucket 5)
   // Evaluated before net Gold rebalance so incoming SELL proceeds fund same-day BUY entries with zero Gold buy+sell churn,
-  // and Akhza-at-10%-floor BUY entries tap surplus Gold directly above the 45% hard floor.
-  const maxBourseCap = totalRealEquityToman * 0.25;
+  // and Akhza-at-5%-floor BUY entries tap surplus Gold directly above the 50% hard floor.
+  const maxCombinedBourseSaffronCap = totalRealEquityToman * 0.25;
   const maxSaffronCap = totalRealEquityToman * 0.1;
   const maxLevCap = totalRealEquityToman * 0.05;
-  let remainingAkhzaAbove10 = Math.max(0, projectedAkhza - totalRealEquityToman * 0.1);
-  let remainingGoldAbove45 = checkboxes.enableCoreBullionGold
-    ? Math.max(0, projectedGold - totalRealEquityToman * 0.45)
+  let remainingAkhzaAbove5 = Math.max(0, projectedAkhza - totalRealEquityToman * 0.05);
+  let remainingGoldAbove50 = checkboxes.enableCoreBullionGold
+    ? Math.max(0, projectedGold - totalRealEquityToman * 0.5)
     : 0;
 
   for (const sig of dayEval.entrySignals) {
@@ -3519,17 +3599,24 @@ export function generateLiveBrokeragePlan(
     if (sig.bucket === 'LEVERAGED_SNIPER') {
       bucketRoom = Math.max(0, maxLevCap - currentLevVal);
     } else if (sig.cluster === 'SAFFRON_ETF') {
-      bucketRoom = Math.max(0, maxSaffronCap - currentSaffronVal);
+      const combinedRoom = Math.max(
+        0,
+        maxCombinedBourseSaffronCap - (currentBourseVal + currentSaffronVal)
+      );
+      bucketRoom = Math.min(Math.max(0, maxSaffronCap - currentSaffronVal), combinedRoom);
     } else {
-      bucketRoom = Math.max(0, maxBourseCap - currentBourseVal);
+      bucketRoom = Math.max(
+        0,
+        maxCombinedBourseSaffronCap - (currentBourseVal + currentSaffronVal)
+      );
     }
     if (bucketRoom < effectiveOrderFloorToman) continue;
 
     const canTapExcessGold = Boolean(checkboxes.enableCoreBullionGold && sig.isLaggingGoldSma90);
     const totalAvailableFunding =
-      remainingAkhzaAbove10 +
+      remainingAkhzaAbove5 +
       projectedGoldReturnPool +
-      (canTapExcessGold ? remainingGoldAbove45 : 0);
+      (canTapExcessGold ? remainingGoldAbove50 : 0);
     if (totalAvailableFunding < effectiveOrderFloorToman) continue;
 
     const rawAmt = Math.min(sig.recommendedToman, bucketRoom, totalAvailableFunding);
@@ -3537,15 +3624,15 @@ export function generateLiveBrokeragePlan(
     const execAmt = Math.round(estShares * sig.priceToman);
     if (estShares <= 0 || execAmt < effectiveOrderFloorToman) continue;
 
-    const fromAkhza = Math.min(remainingAkhzaAbove10, execAmt);
+    const fromAkhza = Math.min(remainingAkhzaAbove5, execAmt);
     const afterAkhza = Math.max(0, execAmt - fromAkhza);
     const fromReturnPool = Math.min(projectedGoldReturnPool, afterAkhza);
     const fromGold = Math.max(0, afterAkhza - fromReturnPool);
 
-    remainingAkhzaAbove10 = Math.max(0, remainingAkhzaAbove10 - fromAkhza);
+    remainingAkhzaAbove5 = Math.max(0, remainingAkhzaAbove5 - fromAkhza);
     projectedAkhza = Math.max(0, projectedAkhza - fromAkhza);
     projectedGoldReturnPool = Math.max(0, projectedGoldReturnPool - fromReturnPool);
-    remainingGoldAbove45 = Math.max(0, remainingGoldAbove45 - fromGold);
+    remainingGoldAbove50 = Math.max(0, remainingGoldAbove50 - fromGold);
     projectedGold = Math.max(0, projectedGold - fromGold);
 
     if (sig.bucket === 'LEVERAGED_SNIPER') currentLevVal += execAmt;
@@ -3574,51 +3661,113 @@ export function generateLiveBrokeragePlan(
       warningsFa: buildSignalWarningsFa(sig),
       rationaleFa:
         fromGold > 0
-          ? `${sig.commandFa} | تأمین ${formatTomanCompactFa(fromGold)} از مازاد طلای بالای کف ۴۵٪ (${preferredGoldSym}) به‌علت جاماندگی زیر SMA-90 نسبت به طلا.`
+          ? `${sig.commandFa} | تأمین ${formatTomanCompactFa(fromGold)} از مازاد طلای بالای کف ۵۰٪ (${heldGoldSym}) به‌علت جاماندگی زیر SMA-90 نسبت به طلا.`
           : `${sig.commandFa} | ${sig.rationaleFa}`,
     });
   }
 
-  // Group C: Net Core Bullion Gold Band Rebalance / Direct Return to Gold / Auto-Replenishment
+  // Group C: V31.5 Core Bullion Gold — (1) Universal >= +18% Blow-Off Trim, (2) Gold-to-Gold NAV Bubble Arbitrage Switch, (3) Direct Return / Replenish / Soft 15% Akhza Sweeper
   if (checkboxes.enableCoreBullionGold && preferredGoldSig && preferredGoldPrice > 0 && totalRealEquityToman > 0) {
     const projectedGoldPct = Number(((projectedGold / totalRealEquityToman) * 100).toFixed(1));
     const projectedAkhzaPct = Number(((projectedAkhza / totalRealEquityToman) * 100).toFixed(1));
-    const goldOverBand = projectedGoldPct >= 75.0 || goldBubblePct >= 12.0;
-    const maxAllowedGoldTrim = Math.max(0, projectedGold - totalRealEquityToman * 0.45);
+    const maxAllowedGoldTrim = Math.max(0, projectedGold - totalRealEquityToman * 0.5);
 
-    if (goldOverBand && maxAllowedGoldTrim >= effectiveOrderFloorToman) {
+    if (allActiveGoldBlowoff18 && maxAllowedGoldTrim >= effectiveOrderFloorToman && heldGoldPrice > 0) {
       const trimAmt = Math.round(Math.min(projectedGold * 0.15, maxAllowedGoldTrim));
-      const estShares = Math.floor(trimAmt / preferredGoldPrice);
-      const execAmt = Math.round(estShares * preferredGoldPrice);
+      const estShares = Math.floor(trimAmt / heldGoldPrice);
+      const execAmt = Math.round(estShares * heldGoldPrice);
       if (estShares > 0 && execAmt >= effectiveOrderFloorToman) {
         projectedGold -= execAmt;
         projectedAkhza += execAmt;
         tomorrowOrders.push({
           id: `T1_ORD_${orderSeq++}`,
           side: 'REBALANCE_SELL',
-          sideLabelFa: 'بازتوازن باندی فروش ۱۵٪ طلا (حفظ کف ۴۵٪)',
-          symbol: preferredGoldSym,
-          nameFa: preferredGoldSig.nameFa,
+          sideLabelFa: 'اصلاح اضطراری ۱۵٪ طلا در حباب همگانی ≥ +۱۸٪ (کف ۵۰٪)',
+          symbol: heldGoldSym,
+          nameFa: heldGoldSig?.nameFa ?? heldGoldSym,
           bucket: 'CORE_GOLD_SHIELD',
           tranche: 1,
           amountToman: execAmt,
           estimatedShares: estShares,
-          referencePriceToman: preferredGoldPrice,
+          referencePriceToman: heldGoldPrice,
           fundingSourceFa: '—',
-          returnDestinationFa: 'تکمیل اخزا تا ۱۵٪',
-          confidencePct: preferredGoldSig.confidencePct,
-          thermometer: preferredGoldSig.thermometer,
-          warningsFa: buildSignalWarningsFa(preferredGoldSig),
-          rationaleFa: `وزن طلا (${projectedGoldPct}٪ ≥ ۷۵٪) یا حباب ذاتی (+${goldBubblePct.toFixed(1)}٪ ≥ +۱۲٪) — اصلاح کنترل‌شده ۱۵٪ با حفظ کف سخت ۴۵٪.`,
+          returnDestinationFa: 'تکمیل اخزا تا ۱۰٪',
+          confidencePct: heldGoldSig?.confidencePct ?? preferredGoldSig.confidencePct,
+          thermometer: heldGoldSig?.thermometer ?? preferredGoldSig.thermometer,
+          warningsFa: buildSignalWarningsFa(heldGoldSig ?? preferredGoldSig),
+          rationaleFa: `حباب همه صندوق‌های فعال طلا هم‌زمان ≥ +۱۸٪ است — اصلاح ۱۵٪ در «${heldGoldSym}» به اخزا با حفظ کف سخت ۵۰٪.`,
+        });
+      }
+    } else if (
+      goldArbRec &&
+      goldArbRec.shouldSwitch &&
+      projectedGold >= effectiveOrderFloorToman
+    ) {
+      // V31.5 Direct Gold-to-Gold NAV Bubble Arbitrage Switch (paired REBALANCE_SELL + REBALANCE_BUY)
+      const fromSig = signalBySym.get(goldArbRec.fromSymbol) ?? heldGoldSig;
+      const toSig = signalBySym.get(goldArbRec.toSymbol) ?? preferredGoldSig;
+      const fromPx = fromSig?.priceToman ?? heldGoldPrice;
+      const toPx = toSig?.priceToman ?? preferredGoldPrice;
+      const fromAdtvCap =
+        fromSig && fromSig.adtv20Toman > 0 ? fromSig.adtv20Toman * 0.1 : projectedGold;
+      const toAdtvCap =
+        toSig && toSig.adtv20Toman > 0 ? toSig.adtv20Toman * 0.1 : projectedGold;
+      const switchBudget = Math.min(projectedGold, fromAdtvCap, toAdtvCap);
+      const sellShares = fromPx > 0 ? Math.floor(switchBudget / fromPx) : 0;
+      const sellAmt = Math.round(sellShares * fromPx);
+      const buyShares = toPx > 0 ? Math.floor((sellAmt * 0.995) / toPx) : 0;
+      const buyAmt = Math.round(buyShares * toPx);
+
+      if (
+        sellShares > 0 &&
+        buyShares > 0 &&
+        sellAmt >= effectiveOrderFloorToman &&
+        buyAmt >= effectiveOrderFloorToman
+      ) {
+        tomorrowOrders.push({
+          id: `T1_ORD_${orderSeq++}`,
+          side: 'REBALANCE_SELL',
+          sideLabelFa: `آربیتراژ حباب طلا: فروش «${goldArbRec.fromSymbol}» (شکاف +${goldArbRec.spreadPct.toFixed(1)}٪)`,
+          symbol: goldArbRec.fromSymbol,
+          nameFa: fromSig?.nameFa ?? goldArbRec.fromSymbol,
+          bucket: 'CORE_GOLD_SHIELD',
+          tranche: 1,
+          amountToman: sellAmt,
+          estimatedShares: sellShares,
+          referencePriceToman: fromPx,
+          fundingSourceFa: '—',
+          returnDestinationFa: `تعویض مستقیم به «${goldArbRec.toSymbol}» (بدون خروج به ریال)`,
+          confidencePct: fromSig?.confidencePct ?? 80,
+          thermometer: fromSig?.thermometer ?? 50,
+          warningsFa: buildSignalWarningsFa(fromSig),
+          rationaleFa: goldArbRec.summaryFa,
+        });
+        tomorrowOrders.push({
+          id: `T1_ORD_${orderSeq++}`,
+          side: 'REBALANCE_BUY',
+          sideLabelFa: `آربیتراژ حباب طلا: خرید جایگزین «${goldArbRec.toSymbol}»`,
+          symbol: goldArbRec.toSymbol,
+          nameFa: toSig?.nameFa ?? goldArbRec.toSymbol,
+          bucket: 'CORE_GOLD_SHIELD',
+          tranche: 1,
+          amountToman: buyAmt,
+          estimatedShares: buyShares,
+          referencePriceToman: toPx,
+          fundingSourceFa: `تعویض مستقیم از «${goldArbRec.fromSymbol}»`,
+          returnDestinationFa: `افزایش ~${goldArbRec.estimatedExtraGoldUnitsPct.toFixed(1)}٪ واحد طلای خالص`,
+          confidencePct: toSig?.confidencePct ?? 80,
+          thermometer: toSig?.thermometer ?? 50,
+          warningsFa: buildSignalWarningsFa(toSig),
+          rationaleFa: `ورود فوری با وجه فروش «${goldArbRec.fromSymbol}» به کم‌حباب‌ترین صندوق طلا («${goldArbRec.toSymbol}» با حباب نسبی +${goldArbRec.toRelBubblePct.toFixed(1)}٪) در T+1.`,
         });
       }
     } else if (
       projectedGoldReturnPool >= effectiveOrderFloorToman &&
-      goldBubblePct <= 8.0 &&
-      projectedGold < totalRealEquityToman * 0.74
+      !allActiveGoldBlowoff18 &&
+      projectedGold < totalRealEquityToman * 0.79
     ) {
-      const roomBelow74 = Math.max(0, totalRealEquityToman * 0.74 - projectedGold);
-      const buyAmt = Math.round(Math.min(projectedGoldReturnPool, roomBelow74));
+      const roomBelow79 = Math.max(0, totalRealEquityToman * 0.79 - projectedGold);
+      const buyAmt = Math.round(Math.min(projectedGoldReturnPool, roomBelow79));
       const estShares = Math.floor(buyAmt / preferredGoldPrice);
       const execAmt = Math.round(estShares * preferredGoldPrice);
       if (estShares > 0 && execAmt >= effectiveOrderFloorToman) {
@@ -3626,7 +3775,7 @@ export function generateLiveBrokeragePlan(
         tomorrowOrders.push({
           id: `T1_ORD_${orderSeq++}`,
           side: 'REBALANCE_BUY',
-          sideLabelFa: 'بازگشت مستقیم وجه فروش به طلای شمش',
+          sideLabelFa: `بازگشت مستقیم وجه فروش به کم‌حباب‌ترین طلا (${preferredGoldSym})`,
           symbol: preferredGoldSym,
           nameFa: preferredGoldSig.nameFa,
           bucket: 'CORE_GOLD_SHIELD',
@@ -3639,17 +3788,17 @@ export function generateLiveBrokeragePlan(
           confidencePct: preferredGoldSig.confidencePct,
           thermometer: preferredGoldSig.thermometer,
           warningsFa: buildSignalWarningsFa(preferredGoldSig),
-          rationaleFa: `پس از تکمیل سپر اخزا تا ۱۵٪ و تأمین خریدهای روز، مابقی وجه فروش بورس/زعفران با حباب طلا (${goldBubblePct.toFixed(1)}٪ ≤ +۸٪) مستقیماً به خانه طلا بازمی‌گردد.`,
+          rationaleFa: `پس از تکمیل سپر اخزا تا ۱۰٪ و تأمین خریدهای روز، مابقی وجه فروش بورس/زعفران مستقیماً به کم‌حباب‌ترین صندوق طلا («${preferredGoldSym}») بازمی‌گردد.`,
         });
       }
     } else if (
-      projectedGoldPct < 60.0 &&
+      projectedGoldPct < 65.0 &&
       preferredGoldSig.thermometer <= 55 &&
-      goldBubblePct <= 5.0 &&
-      projectedAkhza > totalRealEquityToman * 0.15
+      !allActiveGoldBlowoff18 &&
+      projectedAkhza > totalRealEquityToman * 0.1
     ) {
-      const needGold = Math.max(0, totalRealEquityToman * 0.6 - projectedGold);
-      const excessAkhza = Math.max(0, projectedAkhza - totalRealEquityToman * 0.15);
+      const needGold = Math.max(0, totalRealEquityToman * 0.65 - projectedGold);
+      const excessAkhza = Math.max(0, projectedAkhza - totalRealEquityToman * 0.1);
       const buyAmt = Math.round(Math.min(needGold, excessAkhza));
       const estShares = Math.floor(buyAmt / preferredGoldPrice);
       const execAmt = Math.round(estShares * preferredGoldPrice);
@@ -3659,7 +3808,7 @@ export function generateLiveBrokeragePlan(
         tomorrowOrders.push({
           id: `T1_ORD_${orderSeq++}`,
           side: 'REBALANCE_BUY',
-          sideLabelFa: 'بازتکمیل هسته طلای شمش به سمت ۶۰٪',
+          sideLabelFa: `بازتکمیل هسته طلای شمش به سمت ۶۵٪ (${preferredGoldSym})`,
           symbol: preferredGoldSym,
           nameFa: preferredGoldSig.nameFa,
           bucket: 'CORE_GOLD_SHIELD',
@@ -3672,18 +3821,18 @@ export function generateLiveBrokeragePlan(
           confidencePct: preferredGoldSig.confidencePct,
           thermometer: preferredGoldSig.thermometer,
           warningsFa: buildSignalWarningsFa(preferredGoldSig),
-          rationaleFa: `وزن طلا (${projectedGoldPct}٪ < ۶۰٪) با دماسنج ${preferredGoldSig.thermometer.toFixed(1)} ≤ ۵۵ و حباب ${goldBubblePct.toFixed(1)}٪ ≤ +۵٪ — بازتکمیل از مازاد اخزا (> ۱۵٪).`,
+          rationaleFa: `وزن طلا (${projectedGoldPct}٪ < ۶۵٪) با دماسنج ${preferredGoldSig.thermometer.toFixed(1)} ≤ ۵۵ — بازتکمیل از مازاد اخزا (> ۱۰٪) در کم‌حباب‌ترین طلا.`,
         });
       }
     } else if (
-      projectedAkhzaPct > 20.0 &&
-      projectedGoldPct < 72.0 &&
-      goldBubblePct <= 8.0 &&
-      projectedAkhza > totalRealEquityToman * 0.15
+      projectedAkhzaPct > 15.0 &&
+      projectedGoldPct < 78.0 &&
+      !allActiveGoldBlowoff18 &&
+      projectedAkhza > totalRealEquityToman * 0.1
     ) {
-      const excessAkhza = Math.max(0, projectedAkhza - totalRealEquityToman * 0.15);
-      const roomBelow72 = Math.max(0, totalRealEquityToman * 0.72 - projectedGold);
-      const buyAmt = Math.round(Math.min(excessAkhza, roomBelow72));
+      const excessAkhza = Math.max(0, projectedAkhza - totalRealEquityToman * 0.1);
+      const roomBelow78 = Math.max(0, totalRealEquityToman * 0.78 - projectedGold);
+      const buyAmt = Math.round(Math.min(excessAkhza, roomBelow78));
       const estShares = Math.floor(buyAmt / preferredGoldPrice);
       const execAmt = Math.round(estShares * preferredGoldPrice);
       if (estShares > 0 && execAmt >= effectiveOrderFloorToman) {
@@ -3692,7 +3841,7 @@ export function generateLiveBrokeragePlan(
         tomorrowOrders.push({
           id: `T1_ORD_${orderSeq++}`,
           side: 'REBALANCE_BUY',
-          sideLabelFa: 'انتقال نقد مازاد اخزا (> ۲۰٪) به خانه طلا',
+          sideLabelFa: `انتقال نقد مازاد اخزا (> ۱۵٪) به کم‌حباب‌ترین طلا (${preferredGoldSym})`,
           symbol: preferredGoldSym,
           nameFa: preferredGoldSig.nameFa,
           bucket: 'CORE_GOLD_SHIELD',
@@ -3705,7 +3854,7 @@ export function generateLiveBrokeragePlan(
           confidencePct: preferredGoldSig.confidencePct,
           thermometer: preferredGoldSig.thermometer,
           warningsFa: buildSignalWarningsFa(preferredGoldSig),
-          rationaleFa: `سپر اخزا (${projectedAkhzaPct}٪) از سقف نرم ۲۰٪ عبور کرده است؛ انتقال مازاد بالای ۱۵٪ به طلای شمش برای جلوگیری از افت قدرت خرید.`,
+          rationaleFa: `سپر اخزا (${projectedAkhzaPct}٪) از سقف نرم ۱۵٪ عبور کرده است؛ انتقال مازاد بالای ۱۰٪ به کم‌حباب‌ترین طلا («${preferredGoldSym}») برای حفظ قدرت خرید.`,
         });
       }
     }
@@ -3729,21 +3878,26 @@ export function generateLiveBrokeragePlan(
 
   // 3. Build clean copyable Persian text block for tomorrow morning's brokerage session
   const summaryLines: string[] = [];
-  summaryLines.push('📋 برنامه معاملاتی فردا (T+1) — بنکدار آنلاین V31.4 طلا-محور');
+  summaryLines.push('📋 برنامه معاملاتی فردا (T+1) — بنکدار آنلاین V32.0 (داور سیگنال یکپارچه)');
   summaryLines.push(`📅 تاریخ مبنای آخرین داده واقعی: ${asOfJDate} (${asOfDate})`);
   summaryLines.push(
     `💰 کل دارایی واقعی سبد: ${formatTomanCompactFa(totalRealEquityToman)} (کف سفارش مجاز: ${formatTomanCompactFa(effectiveOrderFloorToman)})`
   );
-  summaryLines.push('⚖️ ترکیب فعلی در برابر هدف V31.4:');
+  summaryLines.push('⚖️ ترکیب فعلی در برابر هدف V32.0 (هسته V31.4):');
   summaryLines.push(
-    `  • طلای شمش (عیار/کهربا): ${goldPct.toFixed(1)}٪ (هدف ۶۰٪ · کف سخت ۴۵٪) — ${formatTomanCompactFa(goldHoldingsToman)}`
+    `  • طلای شمش (${heldGoldSym}): ${goldPct.toFixed(1)}٪ (هدف ۶۰٪ · کف سخت ۴۵٪) — ${formatTomanCompactFa(goldHoldingsToman)}`
   );
   summaryLines.push(
-    `  • سپر اخزا (افران/یاقوت/کارا): ${akhzaPct.toFixed(1)}٪ (هدف ۱۵٪ · کف ۱۰٪) — ${formatTomanCompactFa(akhzaHoldingsToman)}`
+    `  • سپر چابک اخزا (افران/یاقوت/کارا): ${akhzaPct.toFixed(1)}٪ (هدف ۱۵٪ · کف ۵٪) — ${formatTomanCompactFa(akhzaHoldingsToman)}`
   );
   summaryLines.push(
-    `  • لیدرهای بورس و زعفران: ${bourseAndSaffronPct.toFixed(1)}٪ (سقف ۲۵٪) — ${formatTomanCompactFa(bourseAndSaffronHoldingsToman)}`
+    `  • لیدرهای بورس، نقره و زعفران: ${bourseAndSaffronPct.toFixed(1)}٪ (سقف ترکیبی ۲۵٪) — ${formatTomanCompactFa(bourseAndSaffronHoldingsToman)}`
   );
+
+  if (goldArbRec?.shouldSwitch) {
+    summaryLines.push('');
+    summaryLines.push(`⚡ هشدار آربیتراژ حباب بین صندوق‌های طلا: ${goldArbRec.summaryFa}`);
+  }
 
   if (positionStatuses.length > 0) {
     summaryLines.push('');
@@ -3759,7 +3913,7 @@ export function generateLiveBrokeragePlan(
   summaryLines.push('');
   if (tomorrowOrders.length === 0) {
     summaryLines.push(
-      '✅ سفارش معاملاتی فردا (T+1): هیچ اقدام خرید یا فروشی لازم نیست؛ نگهداری آرام سبد فعلی طبق قواعد V31.4.'
+      '✅ سفارش معاملاتی فردا (T+1): هیچ اقدام خرید یا فروشی لازم نیست؛ نگهداری آرام سبد فعلی طبق قواعد V32.0.'
     );
   } else {
     summaryLines.push(`⚡ فهرست سفارش‌های قطعی فردا صبح (T+1 — ${tomorrowOrders.length} سفارش):`);
@@ -3789,7 +3943,7 @@ export function generateLiveBrokeragePlan(
 
   summaryLines.push('');
   summaryLines.push(
-    '🛡️ یادآور V31.4: روی لیدرهای منتخب بورس و زعفران هیچ استاپ‌لاسی فعال نیست؛ کنترل ریسک از طریق سقف ۲۵٪ بورس، کف سخت ۴۵٪ طلا و قفل ۵ روز پیش از مجمع انجام می‌شود.'
+    '🛡️ یادآور V32.0: روی لیدرهای منتخب بورس، نقره و زعفران استاپ‌لاس ابتدایی فعال نیست؛ آربیتراژ حباب همگن طلا/نقره (≥ +۲.۵٪) بدون خروج به ریال و فقط با NAV واقعی انجام می‌شود.'
   );
 
   return {
@@ -3810,6 +3964,8 @@ export function generateLiveBrokeragePlan(
       bourseAndSaffronPct,
     },
     targetWeights,
+    goldBubbleArbitrageRecommendation: goldArbRec,
+    heldGoldSymbol: heldGoldSym,
     positionStatuses,
     tomorrowOrders,
     blockedWarningsFa,

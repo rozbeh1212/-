@@ -6,8 +6,10 @@ import path from 'node:path';
 import JSZip from 'jszip';
 
 import {
+  classifyCsvText,
   inferSymbolFromFilename,
   normalizePersianText,
+  parseMacroCsv,
   parseOwnCsv,
   parsePriceCsv,
   parseUsdMetadataText,
@@ -383,14 +385,14 @@ test('Runs V28.1_HYBRID_KISS_GOLD_BASE at Row 1 of 18-scenario matrix with ETF-o
   const matrix = runAllBacktestScenarios(ctx);
   assert.equal(matrix.length, 7);
   assert.equal(matrix[0].spec.id, 'v31_core');
-  assert.equal(matrix[0].spec.codeKey, 'V31_3_ROUND_LOCKED');
+  assert.equal(matrix[0].spec.codeKey, 'V31_5_GOLD_ARB');
   assert.equal(matrix[0].deltaCagrVsBase, 0);
   assert.equal(matrix[1].spec.id, 'v31_pessimistic_3pct_stress');
   assert.equal(matrix[1].spec.codeKey, 'V31_PESSIMISTIC_3PCT_STRESS');
   assert.equal(matrix[2].spec.id, 'v31_brutal_5pct_stress');
   assert.equal(matrix[2].spec.codeKey, 'V31_BRUTAL_5PCT_STRESS');
   assert.equal(matrix[3].spec.id, 'v31_no_leveraged_sniper');
-  assert.equal(matrix[3].spec.codeKey, 'V31_NO_LEVERAGED_SNIPER');
+  assert.equal(matrix[3].spec.codeKey, 'V31_WITH_LEVERAGED_5PCT');
   assert.equal(matrix[4].spec.id, 'v31_with_single_stocks');
   assert.equal(matrix[5].spec.id, 'v31_no_mechanical_alarms');
   assert.equal(matrix[6].spec.id, 'v31_no_brake_or_guards');
@@ -400,10 +402,10 @@ test('Runs V28.1_HYBRID_KISS_GOLD_BASE at Row 1 of 18-scenario matrix with ETF-o
   const matrixPos = md.indexOf('ماتریس مقایسه سناریوهای بنکدار آنلاین V31');
   assert.ok(auditPos >= 0, 'Audit table must appear in Markdown report');
   assert.ok(matrixPos > auditPos, 'Audit table must appear BEFORE scenario matrix');
-  assert.ok(md.includes('V31_3_ROUND_LOCKED'));
+  assert.ok(md.includes('V31_5_GOLD_ARB'));
   assert.ok(md.includes('V31_PESSIMISTIC_3PCT_STRESS'));
   assert.ok(md.includes('V31_BRUTAL_5PCT_STRESS'));
-  assert.ok(md.includes('V31_NO_LEVERAGED_SNIPER'));
+  assert.ok(md.includes('V31_WITH_LEVERAGED_5PCT'));
   assert.ok(md.includes('ممیزی تخصصی V31'));
   assert.ok(md.includes('تفکیک سود و زیان بنکدار آنلاین V31'));
 });
@@ -1334,6 +1336,56 @@ test('parseZipArchive extracts QUANT_METADATA.json, USD_METADATA.txt (Persian & 
   assert.equal(parsed.quantMetadata?.generatedAt, '1405-08-06 15:30');
   assert.equal(parsed.quantMetadata?.totalSymbols, 35);
   assert.equal(parsed.usdMetadata?.freeMarketUsdToman, 108_500);
+});
+
+test('parseZipArchive, parsePriceCsv, parseOwnCsv, and parseMacroCsv handle leading # ticker comment metadata lines cleanly', async () => {
+  const commentedPrice = [
+    '# ticker: عیار',
+    'TICKER,J-Date,Date,Open,High,Low,Close,Final,Adj Final,Volume,Value,NAV',
+    'عیار,1404-08-01,2025-10-23,680000,695000,678000,690000,688000,688000.0,1200000,825600000000,682000',
+    'عیار,1404-08-02,2025-10-24,690000,702000,689000,699023,697000,697000.0,1500000,1045500000000,691000',
+  ].join('\n');
+
+  const commentedOwn = [
+    '# ticker: عیار',
+    'TICKER,DATE,retail_buy_count,inst_buy_count,retail_sell_count,inst_sell_count,retail_buy_vol,inst_buy_vol,retail_sell_vol,inst_sell_vol',
+    'عیار,20251023,410,3,380,4,900000,300000,850000,350000',
+    'عیار,20251024,520,5,460,4,1100000,400000,1050000,450000',
+  ].join('\n');
+
+  const commentedMacro = [
+    '# ticker: MACRO',
+    'J-Date,Date,CPI,Akhza,FX,USD_Free,Gas,Crack,TEDPIX',
+    '1404-08-01,2025-10-23,310.5,43.87,195372,295000,,,9182181.9',
+  ].join('\n');
+
+  assert.equal(classifyCsvText(commentedPrice), 'PRICE');
+  assert.equal(classifyCsvText(commentedOwn), 'OWN');
+  assert.equal(classifyCsvText(commentedMacro), 'MACRO');
+
+  const macro = parseMacroCsv(commentedMacro, 'MACRO.csv');
+  assert.ok(macro);
+  assert.equal(macro.bars.length, 1);
+  assert.equal(macro.bars[0].date, '2025-10-23');
+  assert.equal(macro.bars[0].jDate, '1404-08-01');
+  assert.ok(Math.abs(macro.bars[0].akhzaAnnualRate - 0.4387) < 1e-6);
+  assert.equal(macro.bars[0].usdFxRate, 195372);
+  assert.equal(macro.bars[0].usdFreeRate, 295000);
+
+  const zip = new JSZip();
+  zip.file('PRICE______10a8b05f.csv', commentedPrice);
+  zip.file('OWN______c859431b.csv', commentedOwn);
+  zip.file('MACRO.csv', commentedMacro);
+  const buf = await zip.generateAsync({ type: 'arraybuffer' });
+  const parsed = await parseZipArchive(buf);
+
+  assert.ok(parsed.parsedSymbols['عیار']);
+  assert.equal(parsed.parsedSymbols['عیار'].bars.length, 2);
+  assert.equal(parsed.parsedSymbols['عیار'].bars[0].nav, 682000);
+  assert.equal(parsed.parsedSymbols['عیار'].bars[0].retailBuyVol, 900000);
+  assert.ok(parsed.macroDataset);
+  assert.equal(parsed.macroDataset.bars[0].date, '2025-10-23');
+  assert.ok(Math.abs(parsed.macroDataset.bars[0].akhzaAnnualRate - 0.4387) < 1e-6);
 });
 
 test('Composite AVERAGE Gold Benchmark, Gold ETF Bubble Comparison, and Real Fixed-Income ETF Daily Yield work end-to-end', () => {

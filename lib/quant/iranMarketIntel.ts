@@ -997,4 +997,407 @@ export function computeAssetVsGoldSma90Lag(
   return { ratio, sma90, isLagging };
 }
 
+/**
+ * Banker Online V31.5 Gold-Arb Constants (Strictly Round & Locked, Zero Curve-Fitting)
+ */
+export const V315_GOLD_ARB_SYMBOLS: readonly string[] = [
+  'عیار',
+  'کهربا',
+  'لوتوس',
+  'طلا',
+] as const;
+export const V315_GOLD_ARB_SYMBOL_SET: ReadonlySet<string> = new Set(V315_GOLD_ARB_SYMBOLS);
+export const V315_GOLD_ARB_MIN_SPREAD_PCT = 2.5;
+export const V315_GOLD_ARB_COOLDOWN_DAYS = 10;
+export const V315_GOLD_EXTREME_BLOWOFF_PCT = 18.0;
+
+export interface CausalGoldEtfSeriesInput {
+  symbol: string;
+  adjFinal: ArrayLike<number>;
+  /** Optional official redemption NAV series (in Toman) when NAV_*.csv is uploaded */
+  nav?: ArrayLike<number>;
+  /** Optional causal intrinsic USD-parity bubble proxy (%) used when NAV_*.csv is absent */
+  intrinsicBubblePct?: ArrayLike<number>;
+}
+
+export interface CausalGoldBubbleMatrix {
+  n: number;
+  symbols: string[];
+  /** Relative bubble spread >= 0 (%) for each Gold ETF on day i (strictly causal 0..i) */
+  relBubblePctBySymbol: Record<string, Float64Array>;
+  /** Absolute bubble (%) = exact (adjFinal/nav - 1)*100 if NAV available, else intrinsic proxy */
+  absBubblePctBySymbol: Record<string, Float64Array>;
+  /** 1 if exact NAV was available for symbol on day i, else 0 */
+  hasExactNavBySymbol: Record<string, Uint8Array>;
+  /** 1 ONLY when ALL active Gold ETFs simultaneously have absBubblePct >= +18.0% */
+  allActiveGoldBlowoff18: Uint8Array;
+}
+
+/**
+ * Computes exact median of the first `len` items in `src` using `scratch` (in-place insertion sort).
+ * Strictly zero heap allocations and zero `.slice()` calls inside hot loops.
+ */
+function causalMedianInPlace(src: Float64Array, len: number, scratch: Float64Array): number {
+  if (len <= 0) return 0;
+  for (let k = 0; k < len; k++) {
+    const val = src[k];
+    let j = k - 1;
+    while (j >= 0 && scratch[j] > val) {
+      scratch[j + 1] = scratch[j];
+      j--;
+    }
+    scratch[j + 1] = val;
+  }
+  const mid = len >> 1;
+  return (len & 1) === 1 ? scratch[mid] : 0.5 * (scratch[mid - 1] + scratch[mid]);
+}
+
+/**
+ * V31.5 Causal Relative Gold Bubble Estimator (`0..dateIdx`, Zero Look-Ahead, Zero `.slice()`):
+ * - For each uploaded Gold ETF in `['عیار', 'کهربا', 'لوتوس', 'طلا']`:
+ *   - If `NAV` is available on `dateIdx`: exact `bubblePct = (adjFinal / nav - 1) * 100`.
+ *   - If `NAV` is not uploaded: causal normalized price `normP(t) = adjFinal(t) / anchor` (aligned on common start / active floor on IPO),
+ *     daily bullion floor proxy = `min normP(t)` across active Gold ETFs on `dateIdx`,
+ *     adjusted by rolling 120-day causal median spread (`0..dateIdx`) to yield `relBubblePct >= 0`.
+ * - Flags `allActiveGoldBlowoff18[i] = 1` ONLY when ALL active Gold ETFs simultaneously have `bubblePct >= +18%`.
+ */
+export function computeCausalGoldEtfBubbleMatrix(
+  n: number,
+  inputs: readonly CausalGoldEtfSeriesInput[],
+  medianWindow = 120
+): CausalGoldBubbleMatrix {
+  const filtered = inputs.filter((inp) => V315_GOLD_ARB_SYMBOL_SET.has(inp.symbol));
+  const m = filtered.length;
+  const symbols = filtered.map((inp) => inp.symbol);
+  const relBubblePctBySymbol: Record<string, Float64Array> = {};
+  const absBubblePctBySymbol: Record<string, Float64Array> = {};
+  const hasExactNavBySymbol: Record<string, Uint8Array> = {};
+  const allActiveGoldBlowoff18 = new Uint8Array(n);
+
+  for (let s = 0; s < m; s++) {
+    const sym = symbols[s];
+    relBubblePctBySymbol[sym] = new Float64Array(n);
+    absBubblePctBySymbol[sym] = new Float64Array(n);
+    hasExactNavBySymbol[sym] = new Uint8Array(n);
+  }
+  if (n <= 0 || m === 0) {
+    return {
+      n,
+      symbols,
+      relBubblePctBySymbol,
+      absBubblePctBySymbol,
+      hasExactNavBySymbol,
+      allActiveGoldBlowoff18,
+    };
+  }
+
+  const safeWin = Math.max(20, Math.min(250, Math.floor(medianWindow)));
+  const firstAnchor = new Float64Array(m);
+  const spreadRings: Float64Array[] = [];
+  const ringCounts = new Int32Array(m);
+  const ringWriteIdx = new Int32Array(m);
+  for (let s = 0; s < m; s++) {
+    spreadRings.push(new Float64Array(safeWin));
+  }
+
+  const scratchSort = new Float64Array(safeWin);
+  const dayNormP = new Float64Array(m);
+  const dayActive = new Uint8Array(m);
+  const dayExactNavBubble = new Float64Array(m);
+  const dayHasNav = new Uint8Array(m);
+
+  for (let i = 0; i < n; i++) {
+    let activeCount = 0;
+    let exactNavCount = 0;
+    let minExistingNorm = Infinity;
+    let minExactNavBubble = Infinity;
+
+    // Pass 1: find active Gold ETFs & existing anchored floor
+    for (let s = 0; s < m; s++) {
+      const inp = filtered[s];
+      const px = i < inp.adjFinal.length ? inp.adjFinal[i] : 0;
+      if (Number.isFinite(px) && px > 0) {
+        dayActive[s] = 1;
+        activeCount++;
+        if (firstAnchor[s] > 0) {
+          const np = px / firstAnchor[s];
+          dayNormP[s] = np;
+          if (np < minExistingNorm) minExistingNorm = np;
+        } else {
+          dayNormP[s] = 0;
+        }
+
+        const navVal = inp.nav && i < inp.nav.length ? inp.nav[i] : 0;
+        if (Number.isFinite(navVal) && navVal > 0) {
+          const eb = ((px / navVal) - 1) * 100;
+          if (Number.isFinite(eb) && Math.abs(eb) < 80) {
+            dayHasNav[s] = 1;
+            dayExactNavBubble[s] = eb;
+            exactNavCount++;
+            if (eb < minExactNavBubble) minExactNavBubble = eb;
+          } else {
+            dayHasNav[s] = 0;
+            dayExactNavBubble[s] = 0;
+          }
+        } else {
+          dayHasNav[s] = 0;
+          dayExactNavBubble[s] = 0;
+        }
+      } else {
+        dayActive[s] = 0;
+        dayHasNav[s] = 0;
+        dayNormP[s] = 0;
+        dayExactNavBubble[s] = 0;
+      }
+    }
+
+    if (activeCount === 0) continue;
+
+    // Anchor newly active Gold ETFs seamlessly onto current causal floor (zero look-ahead)
+    const alignFloor = Number.isFinite(minExistingNorm) && minExistingNorm > 0 ? minExistingNorm : 1.0;
+    let floorNormP = Infinity;
+    for (let s = 0; s < m; s++) {
+      if (dayActive[s] === 0) continue;
+      const px = filtered[s].adjFinal[i];
+      if (firstAnchor[s] <= 0) {
+        firstAnchor[s] = px / alignFloor;
+        dayNormP[s] = alignFloor;
+      }
+      if (dayNormP[s] < floorNormP) floorNormP = dayNormP[s];
+    }
+
+    const allHaveExactNav = exactNavCount === activeCount;
+    let allBlowoff18 = 1;
+
+    // Pass 2: compute causal relBubblePct >= 0 & absBubblePct & universal >= +18% blow-off flag
+    for (let s = 0; s < m; s++) {
+      const sym = symbols[s];
+      if (dayActive[s] === 0) continue;
+
+      const rawSpreadPct =
+        floorNormP > 0 ? Math.max(0, ((dayNormP[s] / floorNormP) - 1) * 100) : 0;
+
+      // Update causal rolling 120-day ring buffer strictly using 0..i
+      const priorCount = ringCounts[s];
+      const baselineMedian =
+        priorCount >= 20
+          ? causalMedianInPlace(spreadRings[s], priorCount, scratchSort)
+          : 0;
+
+      spreadRings[s][ringWriteIdx[s]] = rawSpreadPct;
+      ringWriteIdx[s] = (ringWriteIdx[s] + 1) % safeWin;
+      if (ringCounts[s] < safeWin) ringCounts[s]++;
+
+      const proxyRelBubble = Math.max(0, rawSpreadPct - baselineMedian);
+
+      let relBubble: number;
+      let absBubble: number;
+      if (dayHasNav[s] === 1) {
+        hasExactNavBySymbol[sym][i] = 1;
+        absBubble = dayExactNavBubble[s];
+        relBubble = allHaveExactNav
+          ? Math.max(0, dayExactNavBubble[s] - minExactNavBubble)
+          : proxyRelBubble;
+      } else {
+        hasExactNavBySymbol[sym][i] = 0;
+        relBubble = proxyRelBubble;
+        const intr =
+          filtered[s].intrinsicBubblePct && i < filtered[s].intrinsicBubblePct!.length
+            ? filtered[s].intrinsicBubblePct![i]
+            : NaN;
+        absBubble = Number.isFinite(intr) ? intr : proxyRelBubble;
+      }
+
+      relBubblePctBySymbol[sym][i] = Number(relBubble.toFixed(2));
+      absBubblePctBySymbol[sym][i] = Number(absBubble.toFixed(2));
+      if (absBubble < V315_GOLD_EXTREME_BLOWOFF_PCT) {
+        allBlowoff18 = 0;
+      }
+    }
+
+    allActiveGoldBlowoff18[i] = allBlowoff18;
+  }
+
+  return {
+    n,
+    symbols,
+    relBubblePctBySymbol,
+    absBubblePctBySymbol,
+    hasExactNavBySymbol,
+    allActiveGoldBlowoff18,
+  };
+}
+
+export interface GoldArbCandidateSnapshot {
+  symbol: string;
+  priceToman: number;
+  relBubblePct: number;
+  absBubblePct: number;
+  adtv20Toman: number;
+  isLimitUpLocked: boolean;
+  isLimitDownLocked: boolean;
+  isHalted?: boolean;
+}
+
+export interface GoldBubbleArbitrageRecommendation {
+  shouldSwitch: boolean;
+  fromSymbol: string;
+  toSymbol: string;
+  fromRelBubblePct: number;
+  toRelBubblePct: number;
+  bubbleSpreadPct: number;
+  /** Alias for bubbleSpreadPct for UI & Live Brokerage Planner ergonomics */
+  spreadPct: number;
+  fromAbsBubblePct: number;
+  toAbsBubblePct: number;
+  /** Estimated extra bullion-equivalent units gained (%) after ~0.50% round-trip Gold ETF commission */
+  estimatedExtraGoldUnitsPct: number;
+  maxCapacityToman: number;
+  reasonFa: string;
+  /** Alias for reasonFa */
+  summaryFa: string;
+  blockReasonFa?: string;
+  /** Live peer bubble snapshot across all active Gold ETFs */
+  candidates: GoldArbCandidateSnapshot[];
+}
+
+/**
+ * Single Source of Truth Gold-to-Gold Arbitrage Switch Evaluator (100% Backtest-to-Live Parity):
+ * Triggers a direct Gold-to-Gold switch whenever the held Gold ETF has `relBubblePct` at least
+ * `+2.5%` higher than the lowest-bubble liquid non-limit-up Gold ETF in `['عیار', 'کهربا', 'لوتوس', 'طلا']`.
+ */
+export function evaluateGoldBubbleArbitrageOpportunity(params: {
+  heldSymbol: string;
+  candidates: readonly GoldArbCandidateSnapshot[];
+  minSpreadPct?: number;
+  minOrderFloorToman?: number;
+  cooldownDaysRemaining?: number;
+}): GoldBubbleArbitrageRecommendation | null {
+  const minSpread = params.minSpreadPct ?? V315_GOLD_ARB_MIN_SPREAD_PCT;
+  const minFloor = params.minOrderFloorToman ?? 100_000_000;
+  const cooldownRem = Math.max(0, params.cooldownDaysRemaining ?? 0);
+
+  const valid = params.candidates.filter(
+    (c) => V315_GOLD_ARB_SYMBOL_SET.has(c.symbol) && c.priceToman > 0
+  );
+  if (valid.length < 2) return null;
+
+  const held = valid.find((c) => c.symbol === params.heldSymbol);
+  if (!held) return null;
+
+  // Pick lowest-bubble liquid non-limit-up target (tie-break: bullion preference, then higher ADTV)
+  const eligibleTargets = valid
+    .filter(
+      (c) =>
+        c.symbol !== held.symbol &&
+        !c.isLimitUpLocked &&
+        !c.isHalted &&
+        (c.adtv20Toman <= 0 || c.adtv20Toman * 0.1 >= minFloor)
+    )
+    .sort((a, b) => {
+      if (Math.abs(a.relBubblePct - b.relBubblePct) > 0.05) {
+        return a.relBubblePct - b.relBubblePct;
+      }
+      const aBull = GOLD_ETF_BACKING_STYLE[a.symbol]?.style === 'BULLION' ? 1 : 0;
+      const bBull = GOLD_ETF_BACKING_STYLE[b.symbol]?.style === 'BULLION' ? 1 : 0;
+      if (bBull !== aBull) return bBull - aBull;
+      return b.adtv20Toman - a.adtv20Toman;
+    });
+
+  const target = eligibleTargets[0];
+  if (!target) return null;
+
+  const spreadPct = Number((held.relBubblePct - target.relBubblePct).toFixed(2));
+  const estExtraUnitsPct = Number(Math.max(0, spreadPct - 0.5).toFixed(2));
+  const sortedCandidates = [...valid].sort((a, b) => a.relBubblePct - b.relBubblePct);
+
+  const heldCap = held.adtv20Toman > 0 ? held.adtv20Toman * 0.1 : Infinity;
+  const targetCap = target.adtv20Toman > 0 ? target.adtv20Toman * 0.1 : Infinity;
+  const maxCapacityToman = Number.isFinite(Math.min(heldCap, targetCap))
+    ? Math.round(Math.min(heldCap, targetCap))
+    : 0;
+
+  if (spreadPct < minSpread) {
+    const calmReason = `صندوق طلای فعلی («${held.symbol}») با شکاف حباب ${spreadPct.toFixed(1)}٪ (< +${minSpread.toFixed(1)}٪) نسبت به «${target.symbol}» در تعادل است — بدون نیاز به تعویض.`;
+    return {
+      shouldSwitch: false,
+      fromSymbol: held.symbol,
+      toSymbol: sortedCandidates[0]?.symbol ?? target.symbol,
+      fromRelBubblePct: held.relBubblePct,
+      toRelBubblePct: target.relBubblePct,
+      bubbleSpreadPct: spreadPct,
+      spreadPct,
+      fromAbsBubblePct: held.absBubblePct,
+      toAbsBubblePct: target.absBubblePct,
+      estimatedExtraGoldUnitsPct: 0,
+      maxCapacityToman,
+      reasonFa: calmReason,
+      summaryFa: calmReason,
+      candidates: sortedCandidates,
+    };
+  }
+
+  if (held.isLimitDownLocked || held.isHalted) {
+    const lockedReason = `اختلاف حباب +${spreadPct.toFixed(1)}٪ میان «${held.symbol}» و «${target.symbol}» شناسایی شد اما نماد فعلی در صف فروش/متوقف است.`;
+    return {
+      shouldSwitch: false,
+      fromSymbol: held.symbol,
+      toSymbol: target.symbol,
+      fromRelBubblePct: held.relBubblePct,
+      toRelBubblePct: target.relBubblePct,
+      bubbleSpreadPct: spreadPct,
+      spreadPct,
+      fromAbsBubblePct: held.absBubblePct,
+      toAbsBubblePct: target.absBubblePct,
+      estimatedExtraGoldUnitsPct: estExtraUnitsPct,
+      maxCapacityToman,
+      reasonFa: lockedReason,
+      summaryFa: lockedReason,
+      blockReasonFa: 'نماد طلای فعلی قفل صف فروش یا متوقف است.',
+      candidates: sortedCandidates,
+    };
+  }
+
+  if (cooldownRem > 0) {
+    const cdReason = `اختلاف حباب +${spreadPct.toFixed(1)}٪ میان «${held.symbol}» و «${target.symbol}» در دوره کول‌داون ۱۰ روزه (${cooldownRem} روز باقی‌مانده).`;
+    return {
+      shouldSwitch: false,
+      fromSymbol: held.symbol,
+      toSymbol: target.symbol,
+      fromRelBubblePct: held.relBubblePct,
+      toRelBubblePct: target.relBubblePct,
+      bubbleSpreadPct: spreadPct,
+      spreadPct,
+      fromAbsBubblePct: held.absBubblePct,
+      toAbsBubblePct: target.absBubblePct,
+      estimatedExtraGoldUnitsPct: estExtraUnitsPct,
+      maxCapacityToman,
+      reasonFa: cdReason,
+      summaryFa: cdReason,
+      blockReasonFa: `کول‌داون ۱۰ روزه آربیتراژ طلا فعال (${cooldownRem} روز باقی‌مانده).`,
+      candidates: sortedCandidates,
+    };
+  }
+
+  const switchReason = `آربیتراژ حباب طلا به طلا (V31.5): فروش «${held.symbol}» (حباب نسبی +${held.relBubblePct.toFixed(1)}٪) و خرید مستقیم «${target.symbol}» (حباب نسبی +${target.relBubblePct.toFixed(1)}٪ | اختلاف +${spreadPct.toFixed(1)}٪ ≥ +۲.۵٪) در T+1 بدون خروج به ریال.`;
+  return {
+    shouldSwitch: true,
+    fromSymbol: held.symbol,
+    toSymbol: target.symbol,
+    fromRelBubblePct: held.relBubblePct,
+    toRelBubblePct: target.relBubblePct,
+    bubbleSpreadPct: spreadPct,
+    spreadPct,
+    fromAbsBubblePct: held.absBubblePct,
+    toAbsBubblePct: target.absBubblePct,
+    estimatedExtraGoldUnitsPct: estExtraUnitsPct,
+    maxCapacityToman,
+    reasonFa: switchReason,
+    summaryFa: switchReason,
+    candidates: sortedCandidates,
+  };
+}
+
+
+
 

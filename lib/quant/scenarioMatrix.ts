@@ -55,20 +55,20 @@ function makeV31Flags(
 export const ALL_BACKTEST_SCENARIOS: ScenarioSpec[] = [
   {
     id: 'v31_core',
-    nameFa: 'بنکدار آنلاین V31.4 طلا-محور (خانه طلا ۶۰٪/کف ۴۵٪ + سپر اخزا ۱۵٪ + لیدرهای بورس ۲۵٪ + زعفران ۱۰٪)',
-    codeKey: 'V31_4_GOLD_HOME',
+    nameFa: 'بنکدار آنلاین V32.0 داور سیگنال یکپارچه (خانه طلا ۶۰٪/کف ۴۵٪ + سپر اخزا ۱۵٪ + لیدرهای بورس، زعفران و نقره ۲۵٪)',
+    codeKey: 'V32_0_UNIFIED_ARBITER',
     group: 'core',
     descriptionFa:
-      'موتور واحد V31.4 طلا-محور (Gold-Home) با آستانه‌های رُند قفل‌شده (مضرب ۵ و ۱۰ بدون برازش تاریخی): هسته شمش طلا ۶۰٪ (شروع ۷۰٪، کف سخت ۴۵٪، اصلاح ۱۵٪ در ≥۷۵٪ یا حباب ≥۱۲٪)، سپر چابک اخزا ۱۵٪ (کف ۱۰٪، سقف نرم ۲۰٪)، تأمین مستقیم طلا→بورس (زیر SMA90 نسبی به طلا) و بازگشت مستقیم به طلا، لیدرهای منتخب بورس ۲۵٪ (۴ صندوق بخشی + ۵ لیدر صادراتی بدون تک‌سهم‌های ضعیف و با خروج نامتقارن EMA20/استاپ ۱۰٪/دماسنج ≥۹۰ بدون بستن اجباری ۱۰ روزه)، زعفران فصلی ۱۰٪ و باکت اهرمی ۵٪ خاموش پیش‌فرض.',
+      'موتور واحد V32.0 داور سیگنال یکپارچه (بر پایه هسته قفل‌شده V31.4 Gold-Home): هسته شمش طلا ۶۰٪ (شناور تا ۷۵٪، کف سخت ۴۵٪، بازتوازن ۱۵٪ فقط در وزن ≥ ۷۵٪ یا حباب ≥ +۱۲٪)، سپر چابک اخزا ۱۵٪ (کف ۱۰٪، سقف نرم ۲۰٪)، لیدرهای منتخب بورس، زعفران و اسلیو نقره (تا ۱۵٪ در صورت وجود CSV نقره) تحت امتیازدهی یکپارچه ۰–۱۰۰ + وتوی ضدتله صف خرید، ترمز افت ۲ مرحله‌ای (-۱۲٪ / -۱۶٪)، و باکت اهرمی ۵٪ خاموش پیش‌فرض.',
     flags: makeV31Flags({ PARAM_SENSITIVITY_10PCT: true }),
   },
   {
     id: 'v31_pessimistic_3pct_stress',
-    nameFa: 'V31.4 استرس‌تست بدبینانه ۳٪ رفت‌وبرگشت (۱.۵٪ هر سر + ADTV 10% + قفل صف)',
-    codeKey: 'V31_PESSIMISTIC_3PCT_STRESS',
+    nameFa: 'V32.0 استرس‌تست بدبینانه ۳٪ رفت‌وبرگشت (۱.۵٪ هر سر + ADTV 10% + قفل صف)',
+    codeKey: 'V32_PESSIMISTIC_3PCT_STRESS',
     group: 'audit',
     descriptionFa:
-      'ممیزی استرس‌تست بدبینانه روی موتور V31.4 طلا-محور با ۱.۵٪ اصطکاک قطعی هر سر (۳٪ رفت‌وبرگشت روی سهام، صندوق بخشی، زعفران و چرخش طلا) همراه با سقف ADTV 10% و تعویق ۵ جلسه‌ای قفل صف فروش.',
+      'ممیزی استرس‌تست بدبینانه روی موتور V32.0 با ۱.۵٪ اصطکاک قطعی هر سر (۳٪ رفت‌وبرگشت روی سهام، صندوق بخشی، زعفران، نقره و طلا) همراه با سقف ADTV 10% و تعویق ۵ جلسه‌ای قفل صف فروش.',
     flags: makeV31Flags({
       STRESS_PESSIMISTIC_3PCT_RT: true,
       STRESS_BRUTAL_5PCT_RT: false,
@@ -76,11 +76,11 @@ export const ALL_BACKTEST_SCENARIOS: ScenarioSpec[] = [
   },
   {
     id: 'v31_brutal_5pct_stress',
-    nameFa: 'V31.4 استرس‌تست خشن ۵٪ رفت‌وبرگشت (۲.۵٪ هر سر + ADTV 10% + قفل صف فروش)',
-    codeKey: 'V31_BRUTAL_5PCT_STRESS',
+    nameFa: 'V32.0 استرس‌تست خشن ۵٪ رفت‌وبرگشت (۲.۵٪ هر سر + ADTV 10% + قفل صف فروش)',
+    codeKey: 'V32_BRUTAL_5PCT_STRESS',
     group: 'audit',
     descriptionFa:
-      'سخت‌ترین آزمون بقا روی موتور V31.4 طلا-محور با ۲.۵٪ اصطکاک قطعی هر سر (۵٪ رفت‌وبرگشت در همه سفارش‌ها و چرخش‌های طلا)، ظرفیت ADTV 10%، تعویق قفل صف و سنجش شارپ واقعی پس از کسر نرخ اخزا.',
+      'سخت‌ترین آزمون بقا روی موتور V32.0 با ۲.۵٪ اصطکاک قطعی هر سر (۵٪ رفت‌وبرگشت در همه سفارش‌ها)، ظرفیت ADTV 10%، تعویق قفل صف و سنجش شارپ واقعی پس از کسر نرخ اخزا.',
     flags: makeV31Flags({
       STRESS_PESSIMISTIC_3PCT_RT: false,
       STRESS_BRUTAL_5PCT_RT: true,
@@ -88,17 +88,17 @@ export const ALL_BACKTEST_SCENARIOS: ScenarioSpec[] = [
   },
   {
     id: 'v31_no_leveraged_sniper',
-    nameFa: 'V31.4 با باکت اهرمی ۵٪ (آزمون افزودن اهرمی اختیاری)',
-    codeKey: 'V31_WITH_LEVERAGED_5PCT',
+    nameFa: 'V32.0 با باکت اهرمی ۵٪ (آزمون افزودن اهرمی اختیاری)',
+    codeKey: 'V32_WITH_LEVERAGED_5PCT',
     group: 'ablation',
     descriptionFa:
-      'روشن کردن باکت ۵ اختیاری (صندوق‌های اهرمی با سقف ۵٪، شرط ≤۳۰ + BPR≥۱.۰ + استاپ ۱۰٪ + حد زمان ۳۰ روزه) روی موتور V31.4 برای سنجش اثر خالص افزودن اهرمی به معماری طلا-محور.',
+      'روشن کردن باکت ۵ اختیاری (صندوق‌های اهرمی با سقف ۵٪، شرط ≤۳۰ + BPR≥۱.۰ + استاپ ۱۰٪ + حد زمان ۳۰ روزه) روی موتور V32.0 برای سنجش اثر خالص افزودن اهرمی.',
     flags: makeV31Flags({}, { enableLeveragedSniper: true }),
   },
   {
     id: 'v31_with_single_stocks',
-    nameFa: 'V31.4 بدون ۵ لیدر صادراتی (فقط ۴ صندوق بخشی عمیق بدون تک‌سهم)',
-    codeKey: 'V31_ETF_ONLY_NO_CURATED_LEADERS',
+    nameFa: 'V32.0 بدون ۵ لیدر صادراتی (فقط ۴ صندوق بخشی عمیق بدون تک‌سهم)',
+    codeKey: 'V32_ETF_ONLY_NO_CURATED_LEADERS',
     group: 'ablation',
     descriptionFa:
       'خاموش کردن ۵ لیدر صادراتی منتخب (فملی، فولاد، نوری، شپدیس، شپنا) و محدود کردن باکت بورس به ۴ صندوق بخشی عمیق (پالایش، پتروآگاه، استیل، متال) برای سنجش سهم خالص لیدرهای صادراتی.',
@@ -106,8 +106,8 @@ export const ALL_BACKTEST_SCENARIOS: ScenarioSpec[] = [
   },
   {
     id: 'v31_no_mechanical_alarms',
-    nameFa: 'V31.4 بدون ۵ آلارم مکانیکی و تقویت‌کننده اطمینان (آزمون اثر آلارم‌ها)',
-    codeKey: 'V31_NO_MECHANICAL_ALARMS',
+    nameFa: 'V32.0 بدون ۵ آلارم مکانیکی و تقویت‌کننده اطمینان (آزمون اثر آلارم‌ها)',
+    codeKey: 'V32_NO_MECHANICAL_ALARMS',
     group: 'ablation',
     descriptionFa:
       'خاموش کردن آلارم‌های تخفیف NAV، شکاف دوگانه ارز ≥۳۵٪، پنجره تسویه اعتبار فصلی و ریزساختار OWN برای سنجش اثر تقویت‌کننده اطمینان و افزایش پله ۱ (۵۰٪→۶۰٪).',
@@ -123,11 +123,11 @@ export const ALL_BACKTEST_SCENARIOS: ScenarioSpec[] = [
   },
   {
     id: 'v31_no_brake_or_guards',
-    nameFa: 'V31.4 بدون ترمز افت ۲ مرحله‌ای و قفل مجمع/صف (آزمون اثر حفاظ‌ها)',
-    codeKey: 'V31_NO_BRAKE_OR_GUARDS',
+    nameFa: 'V32.0 بدون ترمز افت ۲ مرحله‌ای و قفل مجمع/صف (آزمون اثر حفاظ‌ها)',
+    codeKey: 'V32_NO_BRAKE_OR_GUARDS',
     group: 'ablation',
     descriptionFa:
-      'خاموش کردن قفل ۵ روز پیش / ۴ روز پس از مجمع، تشخیص ۴ اثرانگشت صف/تله پایانی و ترمز افت سرمایه (-۱۲٪ / -۱۶٪) برای اندازه‌گیری نقش حفاظ‌ها در کاهش Max DD و MAE.',
+      'خاموش کردن قفل ۵ روز پیش / ۴ روز پس از مجمع، تشخیص ۴ اثرانگشت صف/تله پایانی، وتوی ضدتله و ترمز افت سرمایه (-۱۲٪ / -۱۶٪) برای اندازه‌گیری نقش حفاظ‌ها در کاهش Max DD و MAE.',
     flags: makeV31Flags({}, { enableProtectionsAndBrake: false }),
   },
 ];
@@ -166,6 +166,7 @@ export function runAllBacktestScenarios(
       sensitivity: baseRow.result.sensitivity,
     };
     const gates = computeV314Gates(baseRow.result, gateOpts);
+    baseRow.result.v31Audit.v320Gates = gates;
     baseRow.result.v31Audit.v314Gates = gates;
     baseRow.result.v31Audit.v313Gates = gates;
     baseRow.result.v31Audit.realityCheck = evaluateV314RealityCheck(baseRow.result, gateOpts);
@@ -221,9 +222,9 @@ export function formatAiAnalysisMarkdown(
   const auditRows = ctx?.auditRows ?? primary?.auditRows ?? [];
   const lines: string[] = [];
 
-  lines.push('# گزارش ممیزی‌محور بنکدار آنلاین V31.4 Gold-Home (Banker Online V31.4 Gold-Home — Strict Real-Data Mode)');
+  lines.push('# گزارش ممیزی‌محور بنکدار آنلاین V32.0 داور سیگنال یکپارچه (Banker Online V32.0 Unified Signal Arbiter — Strict Real-Data Mode)');
   lines.push('- **حالت داده**: `ONLY_REAL_UPLOADED_DATA = True` (دیتای مصنوعی کاملاً غیرفعال است)');
-  lines.push('- **معماری یکپارچه V31.4 طلا-محور**: خانه طلا ۶۰٪ (شروع ۷۰٪، کف سخت ۴۵٪) + سپر چابک اخزا ۱۵٪ (سقف نرم ۲۰٪) + لیدرهای منتخب بورس ۲۵٪ (۴ صندوق بخشی + ۵ لیدر صادراتی با خروج نامتقارن EMA20/استاپ ۱۰٪/دماسنج ≥۹۰) + زعفران فصلی ۱۰٪ + باکت اهرمی اختیاری ۵٪ + تأمین مستقیم طلا→بورس و بازگشت مستقیم به طلا + اجرای قطعی T+1');
+  lines.push('- **معماری یکپارچه V32.0 (بر پایه هسته قفل‌شده V31.4)**: خانه طلا ۶۰٪ (شناور تا ۷۵٪، کف سخت ۴۵٪) + سپر اخزا ۱۵٪ (کف ۱۰٪، سقف نرم ۲۰٪) + لیدرهای منتخب بورس، زعفران و اسلیو نقره (در صورت آپلود CSV نقره) با امتیازدهی یکپارچه ۰–۱۰۰ + وتوی ضدتله صف خرید + ترمز افت (-۱۲٪ / -۱۶٪) + اهرمی ۵٪ خاموش پیش‌فرض + اجرای قطعی T+1');
   lines.push('- **سرمایه پایه**: ۶۶ میلیارد تومان');
   if (primary && !primary.blocked) {
     lines.push(
@@ -247,8 +248,8 @@ export function formatAiAnalysisMarkdown(
     return lines.join('\n');
   }
 
-  lines.push(`## ۲. ماتریس مقایسه سناریوهای بنکدار آنلاین V31.4 طلا-محور (${rows.length.toLocaleString('fa-IR')} سناریو)`);
-  lines.push('| ردیف | سناریو | کلید تنظیمات | CAGR (%) | Real CAGR (%) | Gold CAGR (%) | Win Rate (%) | Max DD (%) | شارپ اخزا | ارزش نهایی (B) | مستمری (B) | معاملات | ΔCAGR vs V31.4 |');
+  lines.push(`## ۲. ماتریس مقایسه سناریوهای بنکدار آنلاین V32.0 (${rows.length.toLocaleString('fa-IR')} سناریو)`);
+  lines.push('| ردیف | سناریو | کلید تنظیمات | CAGR (%) | Real CAGR (%) | Gold CAGR (%) | Win Rate (%) | Max DD (%) | شارپ اخزا | ارزش نهایی (B) | مستمری (B) | معاملات | ΔCAGR vs V32.0 |');
   lines.push('|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|');
 
   rows.forEach((r, idx) => {
@@ -266,8 +267,8 @@ export function formatAiAnalysisMarkdown(
 
   if (va) {
     lines.push('');
-    lines.push('## ۳. ممیزی تخصصی V31.4 طلا-محور (عادی، استرس ۳٪ و ۵٪ در برابر سبد ۶۶/۳۴ و ۱۰۰٪ طلا)');
-    lines.push('| شاخص ممیزی V31.4 | V31.4 اصلی | V31.4 استرس ۳٪ RT | V31.4 استرس ۵٪ RT | V31.4 با اهرمی ۵٪ | بنچمارک ۱۰۰٪ طلا | سبد غیرفعال ۶۶/۳۴ |');
+    lines.push('## ۳. ممیزی تخصصی V32.0 داور سیگنال یکپارچه (عادی، استرس ۳٪ و ۵٪ در برابر سبد ۶۶/۳۴ و ۱۰۰٪ طلا)');
+    lines.push('| شاخص ممیزی V32.0 | V32.0 اصلی | V32.0 استرس ۳٪ RT | V32.0 استرس ۵٪ RT | V32.0 با اهرمی ۵٪ | بنچمارک ۱۰۰٪ طلا | سبد غیرفعال ۶۶/۳۴ |');
     lines.push('|---|---:|---:|---:|---:|---:|---:|');
     lines.push(`| CAGR اسمی (%) | ${primary.cagrPct.toFixed(1)}% | ${v31Stress3 ? v31Stress3.result.cagrPct.toFixed(1) + '%' : '—'} | ${v31Stress5 ? v31Stress5.result.cagrPct.toFixed(1) + '%' : '—'} | ${v31LevAlt ? v31LevAlt.result.cagrPct.toFixed(1) + '%' : '—'} | ${primary.goldCagrPct.toFixed(1)}% | ${va.passive6634CagrPct.toFixed(1)}% |`);
     lines.push(`| ارزش نهایی (میلیارد تومان) | ${fmtB(primary.finalEquity)} B | ${v31Stress3 ? fmtB(v31Stress3.result.finalEquity) + ' B' : '—'} | ${v31Stress5 ? fmtB(v31Stress5.result.finalEquity) + ' B' : '—'} | ${v31LevAlt ? fmtB(v31LevAlt.result.finalEquity) + ' B' : '—'} | ${fmtB(primary.finalGoldBenchmark)} B | ${fmtB(va.passive6634FinalEquity)} B |`);
@@ -285,8 +286,8 @@ export function formatAiAnalysisMarkdown(
       lines.push(`## ۴. آزمون کور خارج از نمونه (${oos.windowStartJDate} تا ${oos.windowEndJDate} — ${oos.tradingDays} روز معاملاتی)`);
       lines.push('| رقیب آزمون کور | CAGR (%) | بازده کل (%) | Max DD (%) | ارزش نهایی (B) |');
       lines.push('|---|---:|---:|---:|---:|');
-      lines.push(`| بنکدار آنلاین V31.4 | ${oos.v31CagrPct.toFixed(1)}% | ${oos.v31TotalReturnPct.toFixed(1)}% | -${oos.v31MaxDdPct.toFixed(1)}% | ${fmtB(oos.v31FinalEquity)} B |`);
-      lines.push(`| V31.4 استرس خشن ۵٪ | ${oos.v31Stress5CagrPct.toFixed(1)}% | ${oos.v31Stress5TotalReturnPct.toFixed(1)}% | -${oos.v31Stress5MaxDdPct.toFixed(1)}% | ${fmtB(oos.v31Stress5FinalEquity)} B |`);
+      lines.push(`| بنکدار آنلاین V32.0 | ${oos.v31CagrPct.toFixed(1)}% | ${oos.v31TotalReturnPct.toFixed(1)}% | -${oos.v31MaxDdPct.toFixed(1)}% | ${fmtB(oos.v31FinalEquity)} B |`);
+      lines.push(`| V32.0 استرس خشن ۵٪ | ${oos.v31Stress5CagrPct.toFixed(1)}% | ${oos.v31Stress5TotalReturnPct.toFixed(1)}% | -${oos.v31Stress5MaxDdPct.toFixed(1)}% | ${fmtB(oos.v31Stress5FinalEquity)} B |`);
       lines.push(`| سبد غیرفعال ۶۶/۳۴ طلا-اخزا | ${oos.passive6634CagrPct.toFixed(1)}% | ${oos.passive6634TotalReturnPct.toFixed(1)}% | — | ${fmtB(oos.passive6634FinalEquity)} B |`);
       lines.push(`| بنچمارک ۱۰۰٪ طلا | ${oos.gold100CagrPct.toFixed(1)}% | ${oos.gold100TotalReturnPct.toFixed(1)}% | -${oos.gold100MaxDdPct.toFixed(1)}% | ${fmtB(oos.gold100FinalEquity)} B |`);
     }

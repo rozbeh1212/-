@@ -28,6 +28,7 @@ export type V30ClusterId =
   | 'GOLD_FUNDS'
   | 'LEVERAGED_ETF'
   | 'SAFFRON_ETF'
+  | 'SILVER_ETF'
   | 'FIXED_INCOME_HUB';
 
 export interface V30ClusterMeta {
@@ -86,6 +87,15 @@ export const V30_CLUSTER_META: Record<V30ClusterId, V30ClusterMeta> = {
     maxPositionWeight: 0.07,
     isIndividualStockDefault: false,
   },
+  SILVER_ETF: {
+    id: 'SILVER_ETF',
+    code: 'Cluster F',
+    labelFa: 'گروه F — صندوق‌های نقره و گواهی شمش نقره',
+    shortLabelFa: 'نقره (GSR)',
+    lookbackDays: 75,
+    maxPositionWeight: 0.15,
+    isIndividualStockDefault: false,
+  },
   FIXED_INCOME_HUB: {
     id: 'FIXED_INCOME_HUB',
     code: 'Central Hub',
@@ -128,12 +138,30 @@ const CLUSTER_D_SYMBOLS = new Set(['اهرم', 'شتاب', 'موج', 'توان',
 
 const CLUSTER_E_SYMBOLS = new Set(['نهال', 'سافرون']);
 
+const CLUSTER_F_SILVER_SYMBOLS = new Set([
+  'نقران',
+  'سیلور',
+  'نقرآبی',
+  'نقرما',
+  'نقراتی',
+  'سیمین',
+  'نقره',
+  'ماه',
+  'آرژان',
+  'سیوان',
+  'سپید',
+  'ناب',
+  'شمس',
+  'SilverBar',
+]);
+
 const HUB_SYMBOLS = new Set(['افران', 'یاقوت', 'کمند', 'کارا', 'فیروزا', 'همای']);
 
 export function classifyV30Cluster(symbol: string): V30ClusterId {
   if (CLUSTER_C_SYMBOLS.has(symbol)) return 'GOLD_FUNDS';
   if (HUB_SYMBOLS.has(symbol)) return 'FIXED_INCOME_HUB';
   if (CLUSTER_D_SYMBOLS.has(symbol)) return 'LEVERAGED_ETF';
+  if (CLUSTER_F_SILVER_SYMBOLS.has(symbol)) return 'SILVER_ETF';
   if (CLUSTER_E_SYMBOLS.has(symbol)) return 'SAFFRON_ETF';
   if (CLUSTER_B_SYMBOLS.has(symbol)) return 'PETRO_REFINERY';
   if (CLUSTER_A_SYMBOLS.has(symbol)) return 'EXPORT_METALS';
@@ -143,6 +171,7 @@ export function classifyV30Cluster(symbol: string): V30ClusterId {
   if (spec.category === 'GOLD_BENCHMARK') return 'GOLD_FUNDS';
   if (spec.category === 'FIXED_INCOME_ETF') return 'FIXED_INCOME_HUB';
   if (spec.category === 'LEVERAGED_ETF') return 'LEVERAGED_ETF';
+  if (spec.industry === 'SILVER') return 'SILVER_ETF';
   if (spec.category === 'COMMODITY_ETF') return 'SAFFRON_ETF';
   if (spec.industry === 'PETROCHEM' || spec.industry === 'REFINING') return 'PETRO_REFINERY';
   return 'EXPORT_METALS';

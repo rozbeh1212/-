@@ -45,6 +45,8 @@ export const ENGINE_CONFIG = {
   FIXED_INCOME_ETF_COMMISSION_SELL: 0.000375,
   GOLD_ETF_COMMISSION_BUY: 0.00125, // IME/SEO 1404/1405 Gold ETF (~0.25% RT)
   GOLD_ETF_COMMISSION_SELL: 0.00125,
+  SILVER_ETF_COMMISSION_BUY: 0.0012, // Verified IME/SEO 1404/1405 Silver ETF (~0.24% RT, tax-exempt)
+  SILVER_ETF_COMMISSION_SELL: 0.0012,
 } as const;
 
 export function getCommissionRateForCategory(
@@ -476,6 +478,134 @@ export const REGISTRY_V11: AssetSpec[] = [
     birthJDate: '1400-07-24',
     baseVolume: 3_500_000,
   },
+
+  // GROUP 7: COMMODITY_ETF — Verified Iranian Silver ETFs & IME Silver Bullion Certificate (±10% band, ~0.24% RT)
+  {
+    symbol: 'نقران',
+    nameFa: 'صندوق کالایی نقره کاریزما (نقران)',
+    category: 'COMMODITY_ETF',
+    industry: 'SILVER',
+    birthDate: '2024-11-01',
+    birthJDate: '1403-08-11',
+    baseVolume: 12_000_000,
+  },
+  {
+    symbol: 'سیلور',
+    nameFa: 'صندوق کالایی نقره سیلور',
+    category: 'COMMODITY_ETF',
+    industry: 'SILVER',
+    birthDate: '2024-11-01',
+    birthJDate: '1403-08-11',
+    baseVolume: 10_000_000,
+  },
+  {
+    symbol: 'نقرآبی',
+    nameFa: 'صندوق کالایی نقره کهکشان فیروزه (نقرآبی)',
+    category: 'COMMODITY_ETF',
+    industry: 'SILVER',
+    birthDate: '2025-01-01',
+    birthJDate: '1403-10-12',
+    baseVolume: 8_000_000,
+  },
+  {
+    symbol: 'نقرما',
+    nameFa: 'صندوق کالایی نقره دماوند (نقرما)',
+    category: 'COMMODITY_ETF',
+    industry: 'SILVER',
+    birthDate: '2025-01-01',
+    birthJDate: '1403-10-12',
+    baseVolume: 7_000_000,
+  },
+  {
+    symbol: 'نقراتی',
+    nameFa: 'صندوق کالایی نقره آرمان آتی (نقراتی)',
+    category: 'COMMODITY_ETF',
+    industry: 'SILVER',
+    birthDate: '2025-01-01',
+    birthJDate: '1403-10-12',
+    baseVolume: 7_000_000,
+  },
+  {
+    symbol: 'سیمین',
+    nameFa: 'صندوق کالایی نقره سیمین',
+    category: 'COMMODITY_ETF',
+    industry: 'SILVER',
+    birthDate: '2025-01-01',
+    birthJDate: '1403-10-12',
+    baseVolume: 7_500_000,
+  },
+  {
+    symbol: 'نقره',
+    nameFa: 'صندوق کالایی نقره',
+    category: 'COMMODITY_ETF',
+    industry: 'SILVER',
+    birthDate: '2024-11-01',
+    birthJDate: '1403-08-11',
+    baseVolume: 8_000_000,
+  },
+  {
+    symbol: 'ماه',
+    nameFa: 'صندوق کالایی نقره زمرد بیدار (ماه)',
+    category: 'COMMODITY_ETF',
+    industry: 'SILVER',
+    birthDate: '2025-01-01',
+    birthJDate: '1403-10-12',
+    baseVolume: 6_500_000,
+  },
+  {
+    symbol: 'آرژان',
+    nameFa: 'صندوق کالایی نقره آرژان',
+    category: 'COMMODITY_ETF',
+    industry: 'SILVER',
+    birthDate: '2025-01-01',
+    birthJDate: '1403-10-12',
+    baseVolume: 6_000_000,
+  },
+  {
+    symbol: 'سیوان',
+    nameFa: 'صندوق کالایی نقره سیوان',
+    category: 'COMMODITY_ETF',
+    industry: 'SILVER',
+    birthDate: '2025-01-01',
+    birthJDate: '1403-10-12',
+    baseVolume: 6_000_000,
+  },
+  {
+    symbol: 'سپید',
+    nameFa: 'صندوق کالایی نقره سپید',
+    category: 'COMMODITY_ETF',
+    industry: 'SILVER',
+    birthDate: '2025-01-01',
+    birthJDate: '1403-10-12',
+    baseVolume: 6_000_000,
+  },
+  {
+    symbol: 'ناب',
+    nameFa: 'صندوق کالایی نقره ناب',
+    category: 'COMMODITY_ETF',
+    industry: 'SILVER',
+    birthDate: '2025-01-01',
+    birthJDate: '1403-10-12',
+    baseVolume: 6_000_000,
+  },
+  {
+    symbol: 'شمس',
+    nameFa: 'صندوق کالایی نقره شمس',
+    category: 'COMMODITY_ETF',
+    industry: 'SILVER',
+    birthDate: '2025-01-01',
+    birthJDate: '1403-10-12',
+    baseVolume: 6_000_000,
+  },
+  {
+    symbol: 'SilverBar',
+    nameFa: 'گواهی سپرده شمش نقره بورس کالا (۱ گرم ۹۹۹.۹)',
+    category: 'COMMODITY_ETF',
+    industry: 'SILVER',
+    birthDate: '2024-10-01',
+    birthJDate: '1403-07-10',
+    baseVolume: 9_000_000,
+  },
 ];
 
 // Backward-compatible alias
@@ -486,6 +616,22 @@ export const REGISTRY_MAP: Record<string, AssetSpec> = Object.fromEntries(
 );
 
 export const GOLD_ETF_SYMBOLS = ['عیار', 'لوتوس', 'طلا', 'کهربا'] as const;
+export const SILVER_ETF_SYMBOLS = [
+  'نقران',
+  'سیلور',
+  'نقرآبی',
+  'نقرما',
+  'نقراتی',
+  'سیمین',
+  'نقره',
+  'ماه',
+  'آرژان',
+  'سیوان',
+  'سپید',
+  'ناب',
+  'شمس',
+  'SilverBar',
+] as const;
 export const FIXED_INCOME_ETF_SYMBOLS = ['یاقوت', 'کارا', 'افران', 'کمند'] as const;
 export const LEVERAGED_ETF_SYMBOLS = ['اهرم', 'شتاب', 'موج', 'توان', 'جهش', 'بیدار'] as const;
 
@@ -493,6 +639,30 @@ export function resolveAssetSpec(symbol: string): AssetSpec | undefined {
   if (REGISTRY_MAP[symbol]) return REGISTRY_MAP[symbol];
   const s = symbol.trim().replace(/\u064a/g, '\u06cc').replace(/\u0643/g, '\u06a9');
   if (REGISTRY_MAP[s]) return REGISTRY_MAP[s];
+  const sLower = s.toLowerCase();
+  if (
+    sLower.includes('silver') ||
+    sLower.includes('cd1sib') ||
+    s.includes('نقره') ||
+    s.includes('نقران') ||
+    s.includes('نقرآبی') ||
+    s.includes('نقرما') ||
+    s.includes('نقراتی') ||
+    s.includes('سیمین') ||
+    s.includes('سیلور') ||
+    s.includes('آرژان') ||
+    s.includes('شمش نقره')
+  ) {
+    return {
+      symbol: s,
+      nameFa: `صندوق / گواهی نقره (${s})`,
+      category: 'COMMODITY_ETF',
+      industry: 'SILVER',
+      birthDate: '2024-01-01',
+      birthJDate: '1402-10-11',
+      baseVolume: 8_000_000,
+    };
+  }
   if (
     s.includes('سافرون') ||
     s.includes('سافران') ||

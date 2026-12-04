@@ -7,6 +7,9 @@ import {
   ScenarioRunRow,
 } from '@/lib/quant/scenarioMatrix';
 import { BacktestResult } from '@/lib/quant/types';
+import { getDetailedBullionStatArbReport } from '@/lib/quant/bullionStatArbReport';
+import { buildFourPillarQuantSnapshot } from '@/lib/quant/fourPillarQuantEngine';
+import { buildQuantLoopholeDiagnostics } from '@/lib/quant/iranQuantMath';
 import { Check, Copy, Download, ShieldCheck, Sparkles } from 'lucide-react';
 import DataCoverageAuditTable from './DataCoverageAuditTable';
 
@@ -54,13 +57,14 @@ export default function ScenarioComparisonView({
     const primaryAudit = !isBlocked ? baselineWithSens.v31Audit ?? null : null;
     return JSON.stringify(
       {
-        engine: 'Banker Online V31.2 Balanced (Strict Real-Data Mode)',
-        engineVersion: 'V31.2_BALANCED',
+        engine: 'Banker Online V32.0 Unified Signal Arbiter (Strict Real-Data Mode)',
+        engineVersion: 'V32.0_UNIFIED_ARBITER',
         onlyRealUploadedData: true,
         macroEngine: 'Real-Time USD_FX vs Akhza Yield (Zero Lagged CPI in Live Rules)',
         blocked: isBlocked,
         blockReason: ctx.blockedReason ?? baselineWithSens.blockReason ?? null,
         goldBenchmarkSymbol: ctx.goldBenchmarkSymbol,
+        loadedSilverEtfs: ctx.loadedSilverEtfs,
         overlapRange: {
           startDate: ctx.overlapStartDate || null,
           startJDate: ctx.overlapStartJDate || null,
@@ -77,6 +81,8 @@ export default function ScenarioComparisonView({
               dustOrdersEliminatedCount: primaryAudit.dustOrdersEliminatedCount,
               duplicateSpilloverPreventedCount: primaryAudit.duplicateSpilloverPreventedCount,
               smartStockFallbackTradesCount: primaryAudit.smartStockFallbackTradesCount,
+              silverStats: primaryAudit.silverStats ?? null,
+              unifiedArbiterSummary: primaryAudit.unifiedArbiterSummary ?? null,
               blindOos14041405VsPassive6634: primaryAudit.oosValidation ?? null,
             }
           : null,
@@ -104,6 +110,9 @@ export default function ScenarioComparisonView({
               yearlyPerformance: r.result.yearlyPerformance,
             })),
         sensitivity10Pct: isBlocked ? [] : baselineWithSens.sensitivity,
+        bullionStatArbBacktest: getDetailedBullionStatArbReport(),
+        fourPillarQuantSnapshot: buildFourPillarQuantSnapshot(),
+        quantLoopholeDiagnostics: buildQuantLoopholeDiagnostics(ctx),
       },
       null,
       2

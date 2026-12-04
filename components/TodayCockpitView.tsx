@@ -3,8 +3,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { PrecomputedMarket } from '@/lib/quant/backtestEngine';
 import {
+  classifyCsvText,
   inferSymbolFromCsvContent,
-  normalizePersianText,
   parseMacroCsv,
   parseOwnCsv,
   parsePriceCsv,
@@ -280,17 +280,10 @@ export default function TodayCockpitView({
 
       for (const f of files) {
         const txt = await f.text();
-        const firstLine = normalizePersianText(txt.split(/\r?\n/)[0] ?? '').toLowerCase();
-        if (
-          firstLine.includes('adj final') ||
-          (firstLine.includes('j-date') && firstLine.includes('close')) ||
-          (firstLine.includes('date') && firstLine.includes('close'))
-        ) {
+        const kind = classifyCsvText(txt);
+        if (kind === 'PRICE') {
           priceMap.set(inferSymbolFromCsvContent(txt, f.name), { text: txt, fileName: f.name });
-        } else if (
-          firstLine.includes('inst_buy_vol') ||
-          firstLine.includes('retail_buy_vol')
-        ) {
+        } else if (kind === 'OWN') {
           ownMap.set(inferSymbolFromCsvContent(txt, f.name), { text: txt, fileName: f.name });
         } else {
           const macro = parseMacroCsv(txt, f.name);

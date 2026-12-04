@@ -11,6 +11,7 @@ export type IndustryGroup =
   | 'PETROCHEM'
   | 'REFINING'
   | 'SAFFRON'
+  | 'SILVER'
   | 'LEVERAGED'
   | 'GOLD'
   | 'FIXED_INCOME';
@@ -63,6 +64,7 @@ export interface V31Checkboxes {
   enableCoreBullionGold: boolean;
   enableSectorEtfs: boolean;
   enableSaffronEtf: boolean;
+  enableSilverArbitrage?: boolean;
   enableLeveragedSniper: boolean;
   enableIndividualStocks: boolean;
   enableNavDiscountAlarm: boolean;
@@ -76,6 +78,7 @@ export const DEFAULT_V31_CHECKBOXES: V31Checkboxes = {
   enableCoreBullionGold: true,
   enableSectorEtfs: true,
   enableSaffronEtf: true,
+  enableSilverArbitrage: true,
   enableLeveragedSniper: false,
   enableIndividualStocks: true,
   enableNavDiscountAlarm: true,
@@ -147,6 +150,8 @@ export interface RawPriceRow {
   adjFinal: number;
   volume: number;
   value: number;
+  /** Optional real uploaded Net Asset Value (iNAV / pRedTran) in same price unit as close/final */
+  nav?: number;
 }
 
 export interface RawOwnRow {
@@ -479,6 +484,14 @@ export interface TradeRecord {
   brokerRefId?: string;
 }
 
+export interface EquityBucketSnapshot {
+  bullionGold: number;
+  akhza: number;
+  sectorEtfs: number;
+  exportStocks: number;
+  other: number;
+}
+
 export interface EquityPoint {
   date: string;
   jDate: string;
@@ -492,6 +505,10 @@ export interface EquityPoint {
   safeSkimVault: number;
   goldShield: number;
   cpiIndex: number;
+  /** Exact daily end-of-day mark-to-market value per portfolio bucket (Toman) */
+  bucketValues?: EquityBucketSnapshot;
+  /** Cash-flow-adjusted cumulative PnL per bucket (immune to inter-bucket transfers) for exact drawdown attribution */
+  bucketCumPnl?: EquityBucketSnapshot;
 }
 
 export interface PnLAttributionRow {
@@ -501,6 +518,7 @@ export interface PnLAttributionRow {
     | 'SECTOR_ETF'
     | 'LEVERAGED_ETF'
     | 'COMMODITY_ETF'
+    | 'SILVER_ETF'
     | 'GOLD_SHIELD'
     | 'FIXED_INCOME';
   realizedAndUnrealizedPnl: number;
@@ -715,7 +733,7 @@ export interface V313RealityCheckGate {
 }
 
 export interface V313RealityCheckVerdict {
-  engineVersion: 'V31.4_GOLD_HOME' | 'V31.3_ROUND_LOCKED';
+  engineVersion: 'V32.0_UNIFIED_ARBITER' | 'V31.4_GOLD_HOME' | 'V31.3_ROUND_LOCKED';
   passedCount: number;
   totalGates: number;
   overallStatus: 'PASS' | 'PARTIAL' | 'FAIL';
@@ -761,6 +779,33 @@ export interface V314GatesSummary {
 
 /** Backward-compatible alias so untouched UI components compile cleanly */
 export type V313GatesSummary = V314GatesSummary;
+
+export interface V32SilverAuditStats {
+  loadedSilverSymbols: string[];
+  hasRealSilverData: boolean;
+  silverTradesCount: number;
+  silverNavArbitrageSwitchesCount: number;
+  silverGsrEntriesCount: number;
+  silverBucketPnlToman: number;
+  latestGsrRatio: number | null;
+  latestGsrZScore: number | null;
+  statusNoteFa: string;
+}
+
+export interface V32UnifiedArbiterSummary {
+  totalScoredSignals: number;
+  antiTrapVetoesCount: number;
+  avgExecutedUnifiedScore: number;
+  capitalCompetitionRanksUsed: number;
+  topRankedSymbol: string | null;
+  topRankedScore: number | null;
+  scoringWeights: {
+    thermometerDepthMax: number;
+    goldRelativeLagMax: number;
+    levyAreaConfirmMax: number;
+    ownMicrostructureMax: number;
+  };
+}
 
 export interface V31AuditMetadata {
   engine?: string;
@@ -812,9 +857,12 @@ export interface V31AuditMetadata {
   activeCheckboxes: V31Checkboxes;
   oosValidation?: V31OosValidationSummary;
   blindOos14041405?: V31OosValidationSummary;
+  v320Gates?: V314GatesSummary;
   v314Gates?: V314GatesSummary;
   v313Gates?: V313GatesSummary;
   realityCheck?: V313RealityCheckVerdict;
+  silverStats?: V32SilverAuditStats;
+  unifiedArbiterSummary?: V32UnifiedArbiterSummary;
 }
 
 

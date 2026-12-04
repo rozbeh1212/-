@@ -1,0 +1,4 @@
+﻿# ticker: ماه
+TICKER,DATE,retail_buy_count,inst_buy_count,retail_sell_count,inst_sell_count,retail_buy_vol,inst_buy_vol,retail_sell_vol,inst_sell_vol
+ماه,20261025,0,0,0,0,119850000,80150000,0,200000000
+ماه,20261026,0,0,0,0,152749300,47250700,0,200000000

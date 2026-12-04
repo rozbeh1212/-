@@ -3,6 +3,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { PrecomputedMarket } from '@/lib/quant/backtestEngine';
 import {
+  classifyCsvText,
   inferSymbolFromCsvContent,
   normalizePersianText,
   parseMacroCsv,
@@ -253,21 +254,15 @@ export default function DataRegistryView({
 
       for (const f of files) {
         const txt = await f.text();
-        const firstLine = normalizePersianText(txt.split(/\r?\n/)[0] ?? '').toLowerCase();
+        const kind = classifyCsvText(txt);
 
-        const isPrice =
-          firstLine.includes('adj final') ||
-          (firstLine.includes('j-date') && firstLine.includes('close')) ||
-          (firstLine.includes('date') && firstLine.includes('close') && firstLine.includes('volume'));
-        const isOwn = firstLine.includes('inst_buy_vol') || firstLine.includes('retail_buy_vol');
-
-        if (isPrice) {
+        if (kind === 'PRICE') {
           const sym =
             targetSymbol === 'AUTO'
               ? inferSymbolFromCsvContent(txt, f.name)
               : normalizePersianText(targetSymbol);
           priceMap.set(sym, { text: txt, fileName: f.name });
-        } else if (isOwn) {
+        } else if (kind === 'OWN') {
           const sym =
             targetSymbol === 'AUTO'
               ? inferSymbolFromCsvContent(txt, f.name)

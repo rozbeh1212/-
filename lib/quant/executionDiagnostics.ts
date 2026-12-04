@@ -7,6 +7,7 @@ import {
   V314GatesSummary,
 } from './types';
 import { V31_MIN_ORDER_FLOOR_TOMAN } from './v31Engine';
+import type { QuantLoopholeDiagnosticsBundle } from './iranQuantMath';
 
 export interface SlippageBucketItem {
   rangeLabel: string;
@@ -54,6 +55,7 @@ export interface StrategyDiagnosticsPayload {
   duplicateOrderKeyCount?: number;
   v314Gates?: V314GatesSummary;
   v313Gates?: V313GatesSummary;
+  quantLoopholeDiagnostics?: QuantLoopholeDiagnosticsBundle;
 }
 
 const SLIPPAGE_BINS: ReadonlyArray<{
@@ -91,19 +93,19 @@ const FEATURED_SCENARIO_IDS = new Set([
 ]);
 
 const SHORT_SCENARIO_LABELS: Record<string, string> = {
-  v31_core: 'بنکدار آنلاین V31.4',
-  v31_pessimistic_3pct_stress: 'V31.4 استرس ۳٪',
-  v31_brutal_5pct_stress: 'V31.4 استرس ۵٪',
-  v31_no_leveraged_sniper: 'V31.4 با اهرمی ۵٪',
-  v31_with_single_stocks: 'V31.4 فقط صندوق بخشی',
+  v31_core: 'بنکدار آنلاین V31.5',
+  v31_pessimistic_3pct_stress: 'V31.5 استرس ۳٪',
+  v31_brutal_5pct_stress: 'V31.5 استرس ۵٪',
+  v31_no_leveraged_sniper: 'V31.5 با اهرمی ۵٪',
+  v31_with_single_stocks: 'V31.5 فقط صندوق بخشی',
   v31_no_mechanical_alarms: 'بدون ۵ آلارم',
   v31_no_brake_or_guards: 'بدون ترمز و قفل',
 };
 
 const SHORT_AXIS_LABELS: Record<string, string> = {
-  v31_core: 'V31.4',
-  v31_pessimistic_3pct_stress: 'V31.4-3%',
-  v31_brutal_5pct_stress: 'V31.4-5%',
+  v31_core: 'V31.5',
+  v31_pessimistic_3pct_stress: 'V31.5-3%',
+  v31_brutal_5pct_stress: 'V31.5-5%',
   v31_no_leveraged_sniper: 'With-Lev',
   v31_with_single_stocks: 'ETF-Only',
   v31_no_mechanical_alarms: 'No-Alm',
@@ -168,7 +170,8 @@ export function buildStrategyDiagnosticsPayload(
   backtestResult: BacktestResult,
   scenarioRows: ScenarioRunRow[] = [],
   activeStrategyId = 'v31_core',
-  selectedScenarioId?: string
+  selectedScenarioId?: string,
+  quantLoopholeDiagnostics?: QuantLoopholeDiagnosticsBundle
 ): StrategyDiagnosticsPayload {
   const targetId = selectedScenarioId || activeStrategyId || 'v31_core';
   const matchedScenario =
@@ -261,8 +264,13 @@ export function buildStrategyDiagnosticsPayload(
     scenarioLatencies,
     dustOrdersCount,
     duplicateOrderKeyCount,
-    v314Gates: targetResult.v31Audit?.v314Gates ?? targetResult.v31Audit?.v313Gates,
-    v313Gates: targetResult.v31Audit?.v313Gates ?? targetResult.v31Audit?.v314Gates,
+    v314Gates:
+      targetResult.v31Audit?.v314Gates ??
+      targetResult.v31Audit?.v313Gates,
+    v313Gates:
+      targetResult.v31Audit?.v313Gates ??
+      targetResult.v31Audit?.v314Gates,
+    ...(quantLoopholeDiagnostics ? { quantLoopholeDiagnostics } : {}),
   };
 }
 

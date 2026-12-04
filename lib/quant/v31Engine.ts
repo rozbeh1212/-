@@ -49,6 +49,19 @@ import {
   V30MajmaStatus,
   V30Zone,
 } from './v30Engine';
+import {
+  computeCausalGsrAtIndex,
+  computeCausalLevyLagVsLeaderAtIndex,
+  computeUnifiedSignalScore,
+  evaluateSilverNavArbitrageSwitch,
+  isSilverSymbol,
+  rankUnifiedBuyCandidates,
+  SILVER_NAV_ARB_COOLDOWN_DAYS,
+  SILVER_SLEEVE_MAX_WEIGHT,
+  SILVER_SLEEVE_SINGLE_WEIGHT,
+  SilverPeerQuoteSnapshot,
+  UnifiedSignalScoreBreakdown,
+} from './unifiedArbiter';
 
 export type V31BucketId =
   | 'CORE_GOLD_SHIELD'
@@ -139,6 +152,20 @@ export interface V31SignalRecord {
   commandFa: string;
   rationaleFa: string;
   blockReasonFa?: string;
+  // V32.0 Unified Signal Arbiter (0..100) + Hard Anti-Trap Veto + Silver GSR/NAV Arbitrage
+  unifiedScore?: number;
+  unifiedRank?: number;
+  unifiedBreakdown?: UnifiedSignalScoreBreakdown;
+  verdictBadgeFa?: string;
+  antiTrapVetoed?: boolean;
+  antiTrapReasonFa?: string | null;
+  instNetFlowPct?: number;
+  hawkesExcitationScore?: number;
+  levyGoldLeadScore?: number;
+  silverGsrRatio?: number | null;
+  silverGsrZScore?: number | null;
+  silverNavSwitchTarget?: string | null;
+  silverNavSwitchSpreadPct?: number | null;
 }
 
 export interface V31MacroSnapshot {
@@ -211,6 +238,7 @@ export interface V31EvaluateOptions {
       partialBubbleExited?: boolean;
     }
   >;
+  daysSinceLastSilverSwitch?: number;
 }
 
 /** V31.2 Balanced Minimum Order & Residual Liquidation Floor (100M Toman) */
@@ -246,6 +274,7 @@ const CLUSTER_LABELS_FA: Record<V30ClusterId, string> = {
   EXPORT_METALS: 'فلزات و معادن صادراتی',
   PETRO_REFINERY: 'پتروشیمی و پالایشی',
   GOLD_FUNDS: 'صندوق‌های طلای شمش‌محور',
+  SILVER_ETF: 'صندوق‌های نقره و گواهی شمش نقره (GSR)',
   LEVERAGED_ETF: 'صندوق‌های اهرمی سهامی',
   SAFFRON_ETF: 'صندوق‌های کالایی زعفران',
   FIXED_INCOME_HUB: 'صندوق‌های درآمد ثابت (اخزا)',
@@ -977,6 +1006,12 @@ interface V31SymbolPrecomputed {
   eodPumpTrap: Uint8Array;
   majmaCode: Uint8Array; // 0 = CLEAR, 1 = PRE_MAJMA, 2 = POST_MAJMA
   majmaReasonByDate: Map<string, string>;
+  // V32.0 Causal Unified Arbiter & Silver Microstructure Precomputed Series
+  instNetFlowPct: Float64Array;
+  hawkesExcitation: Float64Array;
+  gsrRatio: Float64Array;
+  gsrZScore: Float64Array;
+  levyGoldLeadScore: Float64Array;
 }
 
 interface V31PrecomputedCache {
@@ -1206,6 +1241,13 @@ function getOrBuildV31Cache(ctx: PrecomputedMarket): V31PrecomputedCache {
     const queueCode = new Uint8Array(n);
     const eodPumpTrap = new Uint8Array(n);
     const majmaCode = new Uint8Array(n);
+    const instNetFlowPct = new Float64Array(n);
+    const hawkesExcitation = new Float64Array(n);
+    const gsrRatio = new Float64Array(n);
+    const gsrZScore = new Float64Array(n);
+    const levyGoldLeadScore = new Float64Array(n);
+    const isSilverSym = cluster === 'SILVER_ETF' || isSilverSymbol(sym);
+    let hawkesIntensity = 0;
 
     // Causal rolling buffers (fixed-index, zero .slice() allocations inside hot loop)
     const pUsdRing = new Float64Array(n);
@@ -1256,6 +1298,9 @@ function getOrBuildV31Cache(ctx: PrecomputedMarket): V31PrecomputedCache {
           ema10[i] = ema10[lastObservedBarIdx];
           ema20[i] = ema20[lastObservedBarIdx];
           adtv20Toman[i] = adtv20Toman[lastObservedBarIdx];
+          instNetFlowPct[i] = 0;
+          hawkesExcitation[i] = hawkesIntensity * 0.72;
+          hawkesIntensity *= 0.72;
         } else {
           thermometer[i] = 50;
           bpr3d[i] = 1;
@@ -1432,6 +1477,11 @@ function getOrBuildV31Cache(ctx: PrecomputedMarket): V31PrecomputedCache {
         avgSellPerCap10 = spSum / Math.max(1, idx - spStart);
       }
       const instNetBuy = bar.instBuyVol - bar.instSellVol;
+      const instFlowPctToday =
+        validOwnToday && totVolFlow > 0
+          ? clamp((instNetBuy / (totVolFlow * 0.5)) * 100, -100, 100)
+          : 0;
+      instNetFlowPct[i] = Number(instFlowPctToday.toFixed(1));
       const isExhausted =
         validOwnToday &&
         lvZ < -0.4 &&
@@ -1458,11 +1508,14 @@ function getOrBuildV31Cache(ctx: PrecomputedMarket): V31PrecomputedCache {
           : 0.45 * pUsdPercentile250 + 0.35 * devScore + 0.2 * ownHeatScore;
       thermometer[i] = Number(clamp(thermo, 0, 100).toFixed(1));
 
-      // Dual-Mode Synthetic / Intrinsic NAV Proxy (strictly causal)
+      // Dual-Mode Real CSV NAV / Synthetic / Intrinsic NAV Proxy (strictly causal)
       let navPct = 0;
-      let nSrcCode = 0; // 0 = INTRINSIC_GOLD, 1 = SYNTHETIC_BASKET
+      let nSrcCode = 0; // 0 = INTRINSIC_GOLD, 1 = SYNTHETIC_BASKET, 2 = LIVE_NAV
 
-      if (bucket === 'LEVERAGED_SNIPER') {
+      if (bar.nav !== undefined && Number.isFinite(bar.nav) && bar.nav > 0) {
+        nSrcCode = 2;
+        navPct = clamp(((px - bar.nav) / bar.nav) * 100, -45, 65);
+      } else if (bucket === 'LEVERAGED_SNIPER') {
         nSrcCode = 1;
         if (syntheticNav <= 0) {
           syntheticNav = px;
@@ -1518,7 +1571,7 @@ function getOrBuildV31Cache(ctx: PrecomputedMarket): V31PrecomputedCache {
       navDiscountPct[i] = Number(navPct.toFixed(2));
       navSourceCode[i] = nSrcCode;
 
-      // 4-Fingerprint Queue & EOD Pump Trap
+      // 4-Fingerprint Queue & EOD Pump Trap + Causal Hawkes Queue Excitation [0..100]
       const qRes = detectV31QueueFingerprint(bar, avgVol20);
       queueCode[i] =
         qRes.status === 'LIMIT_UP_LOCK'
@@ -1529,6 +1582,14 @@ function getOrBuildV31Cache(ctx: PrecomputedMarket): V31PrecomputedCache {
               ? 3
               : 0;
       eodPumpTrap[i] = qRes.eodPumpTrap ? 1 : 0;
+
+      const eventShock =
+        (qRes.status === 'LIMIT_UP_LOCK' || qRes.status === 'LIMIT_DOWN_LOCK' ? 38 : 0) +
+        (qRes.eodPumpTrap ? 28 : 0) +
+        (Math.abs(ret1dPct[i]) >= 4.0 ? 18 : Math.abs(ret1dPct[i]) >= 2.5 ? 9 : 0) +
+        (lvZ >= 1.5 ? 14 : 0);
+      hawkesIntensity = clamp(hawkesIntensity * 0.68 + eventShock, 0, 100);
+      hawkesExcitation[i] = Number(hawkesIntensity.toFixed(1));
 
       // Majma Blackout Status
       const mj = majmaMap.get(day.date);
@@ -1545,6 +1606,23 @@ function getOrBuildV31Cache(ctx: PrecomputedMarket): V31PrecomputedCache {
 
     // V31.4 Gold-Home strictly causal Relative-to-Gold Gate: (assetPrice / goldPrice) < SMA90(assetPrice / goldPrice)
     const { isLagging: isLaggingGoldSma90 } = computeAssetVsGoldSma90Lag(price, goldBenchSeries, 90);
+
+    // V32.0 Causal Silver Gold-to-Silver Ratio (GSR 120D Z-score) & Causal 60D Lévy Area lag vs Gold
+    for (let i = 0; i < n; i++) {
+      if (isSilverSym && price[i] > 0 && goldBenchSeries[i] > 0) {
+        const gsr = computeCausalGsrAtIndex(goldBenchSeries, price, i, 120);
+        gsrRatio[i] = gsr.ratio;
+        gsrZScore[i] = gsr.valid ? gsr.zScore : 0;
+      }
+      if (bucket !== 'CORE_GOLD_SHIELD' && bucket !== 'AKHZA_HUB' && price[i] > 0 && goldBenchSeries[i] > 0) {
+        // Compute causal 60D Lévy lag every 5 sessions and on the final 10 sessions for O(1) amortized speed with zero look-ahead
+        if (i === 0 || i % 5 === 0 || i >= n - 10) {
+          levyGoldLeadScore[i] = computeCausalLevyLagVsLeaderAtIndex(goldBenchSeries, price, i, 60);
+        } else {
+          levyGoldLeadScore[i] = levyGoldLeadScore[i - 1];
+        }
+      }
+    }
 
     bySymbol[sym] = {
       symbol: sym,
@@ -1575,6 +1653,11 @@ function getOrBuildV31Cache(ctx: PrecomputedMarket): V31PrecomputedCache {
       eodPumpTrap,
       majmaCode,
       majmaReasonByDate,
+      instNetFlowPct,
+      hawkesExcitation,
+      gsrRatio,
+      gsrZScore,
+      levyGoldLeadScore,
     };
   }
 
@@ -1583,6 +1666,7 @@ function getOrBuildV31Cache(ctx: PrecomputedMarket): V31PrecomputedCache {
     'EXPORT_METALS',
     'PETRO_REFINERY',
     'GOLD_FUNDS',
+    'SILVER_ETF',
     'LEVERAGED_ETF',
     'SAFFRON_ETF',
     'FIXED_INCOME_HUB',
@@ -1884,7 +1968,11 @@ export function evaluateBankerV31Signals(
     // Dual-Mode NAV: explicit uploaded NAV or live TSETMC pRedTran NAV overrides synthetic proxy
     let navDiscountPct = rec.navDiscountPct[idx];
     let navSource: V31SignalRecord['navSource'] =
-      rec.navSourceCode[idx] === 1 ? 'SYNTHETIC_BASKET' : 'INTRINSIC_GOLD';
+      rec.navSourceCode[idx] === 2
+        ? 'LIVE_NAV'
+        : rec.navSourceCode[idx] === 1
+          ? 'SYNTHETIC_BASKET'
+          : 'INTRINSIC_GOLD';
 
     const explicitNav = options.explicitNavBySymbol?.[sym];
     if (explicitNav && explicitNav > 0) {
@@ -1898,8 +1986,9 @@ export function evaluateBankerV31Signals(
 
     const thermo = rec.thermometer[idx];
     const isSaffron = rec.cluster === 'SAFFRON_ETF' || SAFFRON_ETFS.has(sym);
+    const isSilver = rec.cluster === 'SILVER_ETF' || isSilverSymbol(sym);
     const isLev = rec.bucket === 'LEVERAGED_SNIPER';
-    const effectiveBottomRef = isSaffron
+    const effectiveBottomRef = isSaffron || isSilver
       ? saffronEntryThresh
       : isLev
         ? levEntryThresh
@@ -2016,12 +2105,14 @@ export function evaluateBankerV31Signals(
     const isCuratedExportLeader = !isExcludedLaggard && rec.isIndividualStock && V314_CURATED_EXPORT_LEADERS.has(sym);
     const isSmartStockFallbackActive = isCuratedExportLeader && checkboxes.enableIndividualStocks;
 
-    // Determine whether symbol is enabled by active checkboxes & V31.4 whitelist
+    // Determine whether symbol is enabled by active checkboxes & V31.4/V32.0 whitelist
     let enabledByCheckbox = true;
     if (rec.bucket === 'CORE_GOLD_SHIELD') {
       enabledByCheckbox = checkboxes.enableCoreBullionGold;
     } else if (rec.bucket === 'LEVERAGED_SNIPER') {
       enabledByCheckbox = checkboxes.enableLeveragedSniper;
+    } else if (isSilver) {
+      enabledByCheckbox = (checkboxes.enableSilverArbitrage ?? true) || heldShares > 0;
     } else if (isSaffron) {
       enabledByCheckbox = checkboxes.enableSaffronEtf;
     } else if (rec.isIndividualStock) {
@@ -2194,16 +2285,18 @@ export function evaluateBankerV31Signals(
 
     const confidencePct = Math.round(clamp(confidence, 5, 99));
 
-    // Bucket sizing targets (V31.4 Gold-Home: Gold 60%, Curated Bourse 10%/slot under 25% cap, Saffron 10% cap, Optional Leveraged 5% cap)
+    // Bucket sizing targets (V31.4/V32.0: Gold 60%, Curated Bourse 10%/slot, Silver 12% single / 15% cap, Saffron 10% cap, Optional Leveraged 5% cap)
     const levSlotWeight = 0.05;
     const targetWeight =
       rec.bucket === 'LEVERAGED_SNIPER'
         ? levSlotWeight
-        : isSaffron
-          ? 0.1
-          : rec.bucket === 'CORE_GOLD_SHIELD'
-            ? 0.6
-            : 0.1;
+        : isSilver
+          ? SILVER_SLEEVE_SINGLE_WEIGHT
+          : isSaffron
+            ? 0.1
+            : rec.bucket === 'CORE_GOLD_SHIELD'
+              ? 0.6
+              : 0.1;
     const maxPosToman = totalEquity * targetWeight;
 
     // Determine Exact Action, Tranche Size, Asymmetric Trend-Riding Exit, and Persian Command
@@ -2239,10 +2332,10 @@ export function evaluateBankerV31Signals(
       }
     } else if (!enabledByCheckbox && heldShares === 0) {
       actionType = 'HOLD';
-      if (isExcludedLaggard || (rec.bucket === 'TACTICAL_ROTATION' && !isSaffron && !isEliteSectorEtf && !isCuratedExportLeader)) {
-        commandFa = 'حذف‌شده در فیلتر کیفی V31.4 (خارج از لیست منتخب)';
+      if (isExcludedLaggard || (rec.bucket === 'TACTICAL_ROTATION' && !isSaffron && !isSilver && !isEliteSectorEtf && !isCuratedExportLeader)) {
+        commandFa = 'حذف‌شده در فیلتر کیفی V32.0 (خارج از لیست منتخب)';
         rationaleFa =
-          'فقط ۴ صندوق بخشی پرعمق (پالایش، پتروآگاه، استیل، متال) و ۵ لیدر صادراتی (فملی، فولاد، نوری، شپدیس، شپنا) مجاز به ورود هستند.';
+          'فقط ۴ صندوق بخشی پرعمق (پالایش، پتروآگاه، استیل، متال)، ۵ لیدر صادراتی (فملی، فولاد، نوری، شپدیس، شپنا)، زعفران فصلی و صندوق‌های نقره واقعی مجاز به ورود هستند.';
       } else {
         commandFa = 'غیرفعال با تیک کنترلی کاربر';
         rationaleFa = 'برای ورود سیگنال‌های این خوشه، تیک مربوطه را در پنل کنترلی بالا فعال کنید.';
@@ -2252,6 +2345,86 @@ export function evaluateBankerV31Signals(
       blockReasonFa = `مسدود توسط قفل خودکار مجمع (${majmaLabelFa})`;
       commandFa = 'ورود مسدود — قفل ۵ روز پیش / ۴ روز پس از مجمع';
       rationaleFa = blockReasonFa;
+    } else if (isSilver) {
+      // V32.0 Silver Arbitrage & GSR Sleeve (Max 15% cap, 12% single, strictly real uploaded Silver CSVs, ZERO initial stop-loss)
+      const gsrRatioVal = rec.gsrRatio[idx];
+      const gsrZVal = rec.gsrZScore[idx];
+      const silverExtremeTopHit = heldShares > 0 && (gsrZVal <= -1.0 || thermo >= sectorExtremeTopThresh);
+      const silverPostStep1Ema20Hit =
+        heldShares > 0 && heldTranchesSold >= 1 && ema20 > 0 && priceToman < ema20;
+      const silverTranche2ExitDue = silverExtremeTopHit || silverPostStep1Ema20Hit;
+      const silverTranche1ExitDue =
+        heldShares > 0 &&
+        heldTranchesSold === 0 &&
+        !silverExtremeTopHit &&
+        (gsrZVal <= 0.0 || thermo >= sectorExitT1Thresh);
+
+      if (silverTranche2ExitDue || silverTranche1ExitDue) {
+        if (protectionsOn && queueStatus === 'LIMIT_DOWN_LOCK') {
+          actionType = 'BLOCKED';
+          blockReasonFa = 'قفل صف فروش نقره — تعویق و تلاش مجدد تا ۵ جلسه کاری';
+          commandFa = 'خروج معوق نقره (قفل صف فروش)';
+          rationaleFa = blockReasonFa;
+        } else {
+          const isStep2 = silverTranche2ExitDue;
+          const basePeakShares = initialPeakShares > 0 ? initialPeakShares : heldShares;
+          const step1Shares = Math.min(heldShares, Math.floor(basePeakShares * 0.5));
+          const step1Val = step1Shares * priceToman;
+          const remAfterStep1Val = Math.max(0, heldShares - step1Shares) * priceToman;
+          const forceFullNoDust =
+            isStep2 ||
+            step1Val < effectiveMinOrderFloor ||
+            remAfterStep1Val < effectiveMinOrderFloor;
+          actionType = 'SELL_TRANCHE';
+          recommendedTranche = forceFullNoDust ? 2 : 1;
+          recommendedPctOfTarget = forceFullNoDust ? 100 : 50;
+          recommendedToman = Math.round(forceFullNoDust ? heldValueToman : step1Val);
+          commandFa = forceFullNoDust
+            ? `خروج کامل اسلیو نقره (پله ۲ — GSR Z: ${gsrZVal.toFixed(2)} | دماسنج ${thermo.toFixed(0)}) در T+1 ← بازگشت به طلا`
+            : `خروج پله ۱ اسلیو نقره (۵۰٪ — GSR Z: ${gsrZVal.toFixed(2)} یا دماسنج ≥ ۷۵) در T+1 ← اخزا/طلا`;
+          rationaleFa = `بازگشت نسبت طلا به نقره (${gsrRatioVal.toFixed(2)} | Z=${gsrZVal.toFixed(2)})؛ ذخیره سود آرام بدون استاپ‌لاس و بازگشت سرمایه به خانه طلا.`;
+        }
+      } else if (enabledByCheckbox && gsrZVal >= 1.5 && thermo <= saffronEntryThresh) {
+        if (protectionsOn && buySizeMultiplier <= 0) {
+          actionType = 'BLOCKED';
+          blockReasonFa = `توقف خرید توسط ترمز افت سرمایه (${macro.drawdownBrakeLabelFa})`;
+          commandFa = 'خرید متوقف — ترمز افت سرمایه فعال';
+          rationaleFa = blockReasonFa;
+        } else if (protectionsOn && (queueStatus === 'LIMIT_UP_LOCK' || eodPumpTrap)) {
+          actionType = 'BLOCKED';
+          blockReasonFa =
+            queueStatus === 'LIMIT_UP_LOCK'
+              ? 'لغو ورود T+1 — قفل صف خرید نقره'
+              : 'تاخیر به T+2 — تله پامپ آخر وقت (+۲.۵٪)';
+          commandFa = blockReasonFa;
+          rationaleFa = blockReasonFa;
+        } else if (heldTranches > 0 && cooldownDaysRemaining > 0) {
+          actionType = 'BLOCKED';
+          blockReasonFa = `تایمر فاصله ۵ روزه پله نقره (${cooldownDaysRemaining} روز باقی‌مانده)`;
+          commandFa = `انتظار ${cooldownDaysRemaining} روز کاری تا پله بعدی نقره`;
+          rationaleFa = blockReasonFa;
+        } else if (heldTranches >= 2) {
+          actionType = 'HOLD';
+          commandFa = 'نگهداری آرام اسلیو نقره (سقف تکمیل · بدون استاپ‌لاس)';
+          rationaleFa = `نسبت GSR=${gsrRatioVal.toFixed(2)} (Z=${gsrZVal.toFixed(2)})؛ نگهداری آرام تا GSR Z ≤ 0 یا دماسنج ≥ ۷۵.`;
+        } else {
+          const nextT = Math.min(2, heldTranches + 1);
+          const effectiveFrac = 0.5 * buySizeMultiplier;
+          actionType = 'BUY_TRANCHE';
+          recommendedTranche = nextT;
+          recommendedPctOfTarget = Math.round(effectiveFrac * 100);
+          recommendedToman = Math.round(maxPosToman * effectiveFrac);
+          commandFa = `جمع‌آوری پله ${nextT} نقره (${recommendedPctOfTarget}٪ سهمیه · GSR Z=+${gsrZVal.toFixed(2)}) در T+1`;
+          rationaleFa = `ارزانی تاریخی نقره نسبت به طلا (GSR Z=+${gsrZVal.toFixed(2)} ≥ +1.5) و دماسنج ${thermo.toFixed(1)} ≤ ۴۰؛ سقف اسلیو نقره ۱۵٪.`;
+        }
+      } else {
+        actionType = 'HOLD';
+        commandFa =
+          heldShares > 0
+            ? 'نگهداری آرام اسلیو نقره (بدون استاپ‌لاس · پایش GSR و آربیتراژ NAV)'
+            : 'انتظار کف نقره (شرط GSR Z ≥ +1.5 و دماسنج ≤ ۴۰)';
+        rationaleFa = `نسبت طلا به نقره ${gsrRatioVal > 0 ? gsrRatioVal.toFixed(2) : '—'} (Z=${gsrZVal.toFixed(2)}) | دماسنج ${thermo.toFixed(1)} | حباب NAV ${navDiscountPct >= 0 ? '+' : ''}${navDiscountPct.toFixed(1)}٪.`;
+      }
     } else if (isLev) {
       // Bucket 5 Optional Leveraged ETF Satellite (5% Cap, OFF by default, 10% Trail, 30D Time-Stop ONLY here due to leverage decay)
       const holdSessions = heldEntryIdx >= 0 ? idx - heldEntryIdx : 0;
@@ -2591,6 +2764,89 @@ export function evaluateBankerV31Signals(
       }
     }
 
+    // V32.0 Homogeneous Silver-to-Silver NAV Arbitrage Switch check (only when held & real NAV exists)
+    let silverNavSwitchTarget: string | null = null;
+    let silverNavSwitchSpreadPct: number | null = null;
+    if (isSilver && heldShares > 0 && navSource === 'LIVE_NAV' && (checkboxes.enableSilverArbitrage ?? true)) {
+      const silverPeers: SilverPeerQuoteSnapshot[] = [];
+      for (const sSym of cache.symbols) {
+        const sRec = cache.bySymbol[sSym];
+        if (!sRec || (sRec.cluster !== 'SILVER_ETF' && !isSilverSymbol(sSym))) continue;
+        const sPx = sRec.price[idx];
+        if (!(sPx > 0)) continue;
+        let sNavDisc = sRec.navDiscountPct[idx];
+        let sHasRealNav = sRec.navSourceCode[idx] === 2;
+        const sLiveQ = quoteBySym.get(sSym);
+        const sLiveNav =
+          options.explicitNavBySymbol?.[sSym] ??
+          (sLiveQ?.navRial && sLiveQ.navRial > 0 ? sLiveQ.navRial / 10 : undefined);
+        if (sLiveNav && sLiveNav > 0) {
+          sNavDisc = Number((((sPx - sLiveNav) / sLiveNav) * 100).toFixed(2));
+          sHasRealNav = true;
+        }
+        silverPeers.push({
+          symbol: sSym,
+          priceToman: sPx,
+          navDiscountPct: sNavDisc,
+          hasRealNav: sHasRealNav,
+          adtv20Toman: sRec.adtv20Toman[idx],
+          isLimitUpLocked: sRec.queueCode[idx] === 1,
+          isLimitDownLocked: sRec.queueCode[idx] === 2,
+        });
+      }
+      const arbDecision = evaluateSilverNavArbitrageSwitch(
+        sym,
+        silverPeers,
+        options.daysSinceLastSilverSwitch ?? SILVER_NAV_ARB_COOLDOWN_DAYS,
+        0.24
+      );
+      if (arbDecision.shouldSwitch && arbDecision.toSymbol) {
+        silverNavSwitchTarget = arbDecision.toSymbol;
+        silverNavSwitchSpreadPct = arbDecision.netSpreadAfterFeesPct;
+      }
+    }
+
+    // V32.0 Unified Signal Arbiter Score (0..100) + Hard Anti-Trap Veto
+    const instNetFlowVal = rec.instNetFlowPct[idx];
+    const hawkesVal = rec.hawkesExcitation[idx];
+    const levyScoreVal = rec.levyGoldLeadScore[idx];
+    const silverGsrRatioVal = isSilver && rec.gsrRatio[idx] > 0 ? rec.gsrRatio[idx] : null;
+    const silverGsrZVal = isSilver && rec.gsrRatio[idx] > 0 ? rec.gsrZScore[idx] : null;
+
+    const unifiedRes = computeUnifiedSignalScore({
+      symbol: sym,
+      thermometer: thermo,
+      entryThreshold: effectiveBottomRef,
+      isLaggingGoldSma90,
+      isSilver,
+      silverGsrZScore: silverGsrZVal,
+      levyGoldLeadScore: levyScoreVal,
+      hasValidOwn,
+      bpr3d,
+      iofi5dPct,
+      sellerExhaustion: rec.sellerExhaustion[idx] === 1,
+      instNetFlowPct: instNetFlowVal,
+      hawkesExcitationScore: hawkesVal,
+      queueStatus,
+      navDiscountPct,
+      actionType,
+      isDeepLeader: DEEP_SECTOR_ETF_LEADERS.has(sym) || V314_CURATED_EXPORT_LEADERS.has(sym),
+    });
+
+    // Hard Anti-Trap Veto: explicitly block T+1 BUY if limit-up euphoria + heavy institutional dumping
+    if (
+      protectionsOn &&
+      unifiedRes.breakdown.antiTrapVetoed &&
+      (actionType === 'BUY_TRANCHE' || actionType === 'SNIPER_BUY')
+    ) {
+      actionType = 'BLOCKED';
+      blockReasonFa = unifiedRes.breakdown.antiTrapReasonFa ?? 'تله صف خرید و تخلیه حقوقی — ورود T+1 مسدود شد';
+      commandFa = 'تله صف خرید — ورود T+1 مسدود شد';
+      rationaleFa = blockReasonFa;
+      recommendedToman = 0;
+      recommendedPctOfTarget = 0;
+    }
+
     const row: V31SignalRecord = {
       symbol: sym,
       nameFa: rec.nameFa,
@@ -2645,6 +2901,18 @@ export function evaluateBankerV31Signals(
       commandFa,
       rationaleFa,
       blockReasonFa,
+      unifiedScore: unifiedRes.unifiedScore,
+      unifiedBreakdown: unifiedRes.breakdown,
+      verdictBadgeFa: unifiedRes.verdictBadgeFa,
+      antiTrapVetoed: unifiedRes.breakdown.antiTrapVetoed,
+      antiTrapReasonFa: unifiedRes.breakdown.antiTrapReasonFa,
+      instNetFlowPct: instNetFlowVal,
+      hawkesExcitationScore: hawkesVal,
+      levyGoldLeadScore: levyScoreVal,
+      silverGsrRatio: silverGsrRatioVal,
+      silverGsrZScore: silverGsrZVal,
+      silverNavSwitchTarget,
+      silverNavSwitchSpreadPct,
     };
 
     signals.push(row);
@@ -2663,7 +2931,14 @@ export function evaluateBankerV31Signals(
     }
   }
 
-  // Rank actionable entries: deep Sector ETF cluster leaders & high Confidence DESC then Thermometer ASC
+  // V32.0 Unified Signal Arbiter: rank ALL scarce-capital buy candidates strictly by unifiedScore DESC
+  const rankedEntries = rankUnifiedBuyCandidates(entrySignals);
+  entrySignals.length = 0;
+  for (let rIdx = 0; rIdx < rankedEntries.length; rIdx++) {
+    rankedEntries[rIdx].unifiedRank = rIdx + 1;
+    entrySignals.push(rankedEntries[rIdx]);
+  }
+
   const actionPriority = (r: V31SignalRecord): number => {
     if (r.actionType === 'SNIPER_BUY' || r.actionType === 'SNIPER_BUBBLE_EXIT') return 0;
     if (r.actionType === 'BUY_TRANCHE') return 1;
@@ -2675,19 +2950,10 @@ export function evaluateBankerV31Signals(
   signals.sort((a, b) => {
     const p = actionPriority(a) - actionPriority(b);
     if (p !== 0) return p;
-    const aLeader = DEEP_SECTOR_ETF_LEADERS.has(a.symbol) ? 1 : 0;
-    const bLeader = DEEP_SECTOR_ETF_LEADERS.has(b.symbol) ? 1 : 0;
-    if (b.confidencePct !== a.confidencePct) return b.confidencePct - a.confidencePct;
-    if (bLeader !== aLeader) return bLeader - aLeader;
+    const sa = a.unifiedScore ?? a.confidencePct;
+    const sb = b.unifiedScore ?? b.confidencePct;
+    if (sb !== sa) return sb - sa;
     return a.thermometer - b.thermometer;
-  });
-  entrySignals.sort((a, b) => {
-    const aLeader = DEEP_SECTOR_ETF_LEADERS.has(a.symbol) ? 1 : 0;
-    const bLeader = DEEP_SECTOR_ETF_LEADERS.has(b.symbol) ? 1 : 0;
-    if (bLeader !== aLeader && a.bucket === 'TACTICAL_ROTATION' && b.bucket === 'TACTICAL_ROTATION') {
-      return bLeader - aLeader;
-    }
-    return b.confidencePct - a.confidencePct || a.thermometer - b.thermometer;
   });
   exitSignals.sort((a, b) => b.thermometer - a.thermometer);
 
@@ -2771,10 +3037,12 @@ interface V31InternalSimOptions {
 function getOneWayFrictionRate(
   category: AssetCategory,
   flags: FeatureFlags,
-  extraPenalty = 0
+  extraPenalty = 0,
+  isSilver = false
 ): number {
   let base = 0.0025; // 0.50% round-trip honest baseline floor
-  if (category === 'GOLD_BENCHMARK') base = 0.0025;
+  if (isSilver) base = 0.0012; // Verified TSE/IME Silver ETF ~0.12% each side (tax-exempt, ~0.24% RT)
+  else if (category === 'GOLD_BENCHMARK') base = 0.0025;
   else if (category === 'FIXED_INCOME_ETF') base = 0.0012;
   else if (category === 'STOCK') base = 0.0055;
   else base = 0.0032; // SECTOR_ETF / LEVERAGED_ETF / COMMODITY_ETF
@@ -2920,13 +3188,14 @@ export function runV31Backtest(
 
   // PnL Attribution ledgers (exact conservation to 100%)
   const realizedByBucket: Record<
-    'GOLD_CORE_AND_TACTICAL' | 'SECTOR_ETF' | 'LEVERAGED_ETF' | 'SAFFRON_ETF' | 'STOCK' | 'AKHZA_HUB',
+    'GOLD_CORE_AND_TACTICAL' | 'SECTOR_ETF' | 'LEVERAGED_ETF' | 'SAFFRON_ETF' | 'SILVER_ETF' | 'STOCK' | 'AKHZA_HUB',
     { pnl: number; trades: number; wins: number }
   > = {
     GOLD_CORE_AND_TACTICAL: { pnl: 0, trades: 0, wins: 0 },
     SECTOR_ETF: { pnl: 0, trades: 0, wins: 0 },
     LEVERAGED_ETF: { pnl: 0, trades: 0, wins: 0 },
     SAFFRON_ETF: { pnl: 0, trades: 0, wins: 0 },
+    SILVER_ETF: { pnl: 0, trades: 0, wins: 0 },
     STOCK: { pnl: 0, trades: 0, wins: 0 },
     AKHZA_HUB: { pnl: 0, trades: 0, wins: 0 },
   };
@@ -2960,6 +3229,13 @@ export function runV31Backtest(
   let minCoreGoldWeightPct = checkboxes.enableCoreBullionGold ? 70 : 0;
   let sectorEtfTradesCount = 0;
   let saffronTradesCount = 0;
+  let silverTradesCount = 0;
+  let silverGsrEntriesCount = 0;
+  let silverNavArbitrageSwitchesCount = 0;
+  let lastSilverSwitchIdx = -999;
+  let antiTrapVetoesCount = 0;
+  let unifiedScoreSum = 0;
+  let unifiedScoreSamples = 0;
   let leveragedSniperEntries = 0;
   let leveragedSniperBubbleExits = 0;
   let leveragedTimeStopExitsCount = 0;
@@ -2998,12 +3274,47 @@ export function runV31Backtest(
 
   const getAttrKey = (pos: { category: AssetCategory; cluster: V30ClusterId }) => {
     if (pos.cluster === 'LEVERAGED_ETF' || pos.category === 'LEVERAGED_ETF') return 'LEVERAGED_ETF';
+    if (pos.cluster === 'SILVER_ETF') return 'SILVER_ETF';
     if (pos.cluster === 'SAFFRON_ETF' || pos.category === 'COMMODITY_ETF') return 'SAFFRON_ETF';
     if (pos.category === 'SECTOR_ETF') return 'SECTOR_ETF';
     return 'STOCK';
   };
 
+  // Exact cash-flow-adjusted 4-bucket risk attribution trackers (Bullion Gold, Akhza, Sector ETFs, Export Stocks + Other)
+  const mapSymbolToRiskBucket = (
+    symbol: string
+  ): 'bullionGold' | 'sectorEtfs' | 'exportStocks' | 'other' => {
+    const rec = cache.bySymbol[symbol];
+    if (
+      rec?.bucket === 'CORE_GOLD_SHIELD' ||
+      rec?.category === 'GOLD_BENCHMARK' ||
+      BULLION_GOLD_ETFS.has(symbol) ||
+      symbol === preferredGoldSym
+    ) {
+      return 'bullionGold';
+    }
+    if (rec?.category === 'SECTOR_ETF') return 'sectorEtfs';
+    if (rec?.category === 'STOCK') return 'exportStocks';
+    return 'other';
+  };
+
+  let prevRiskBucketVals = {
+    bullionGold: 0,
+    akhza: 0,
+    sectorEtfs: 0,
+    exportStocks: 0,
+    other: 0,
+  };
+  const cumRiskBucketPnl = {
+    bullionGold: 0,
+    akhza: 0,
+    sectorEtfs: 0,
+    exportStocks: 0,
+    other: 0,
+  };
+
   for (let i = startIdx; i <= endIdx; i++) {
+    const tradesBeforeToday = trades.length;
     const day = ctx.calendar[i];
     const goldPx = getGoldUnitPx(i);
     const benchGoldPx = cache.goldBenchSeries[i] || startBenchGoldPx;
@@ -3149,7 +3460,8 @@ export function runV31Backtest(
           ord.orderKind === 'GOLD_CORE_REPLENISH' ||
           ord.orderKind === 'GOLD_RETURN_REINVEST';
         const cat = isGoldBuy ? 'GOLD_BENCHMARK' : rec.category;
-        const oneWayFric = getOneWayFrictionRate(cat, flags, ord.deferredFrictionPenalty);
+        const isSilverBuy = rec.cluster === 'SILVER_ETF' || isSilverSymbol(ord.symbol);
+        const oneWayFric = getOneWayFrictionRate(cat, flags, ord.deferredFrictionPenalty, isSilverBuy);
 
         const eqExecNow = computeLiveEquityForExec();
         const akhzaFloorNow = eqExecNow * 0.1; // Bucket 2 Hard 10% Floor
@@ -3428,7 +3740,17 @@ export function runV31Backtest(
 
           if (ord.orderKind === 'SNIPER_BUY') leveragedSniperEntries++;
           if (rec.category === 'SECTOR_ETF') sectorEtfTradesCount++;
-          if (rec.cluster === 'SAFFRON_ETF' || rec.category === 'COMMODITY_ETF') saffronTradesCount++;
+          if (rec.cluster === 'SILVER_ETF' || isSilverSymbol(ord.symbol)) {
+            silverTradesCount++;
+            if (ord.reason.includes('آربیتراژ همگن نقره')) {
+              silverNavArbitrageSwitchesCount++;
+              lastSilverSwitchIdx = i;
+            } else {
+              silverGsrEntriesCount++;
+            }
+          } else if (rec.cluster === 'SAFFRON_ETF' || rec.category === 'COMMODITY_ETF') {
+            saffronTradesCount++;
+          }
           if (rec.isIndividualStock) smartStockFallbackTradesCount++;
           trades.push({
             id: `v31-${trades.length + 1}`,
@@ -3550,7 +3872,8 @@ export function runV31Backtest(
         dustOrdersEliminatedCount++;
       }
 
-      const oneWayFric = getOneWayFrictionRate(pos.category, flags, ord.deferredFrictionPenalty);
+      const isSilverSell = pos.cluster === 'SILVER_ETF' || isSilverSymbol(ord.symbol);
+      const oneWayFric = getOneWayFrictionRate(pos.category, flags, ord.deferredFrictionPenalty, isSilverSell);
       const gross = sharesToSell * execPx;
       const fee = gross * oneWayFric;
       const netProceeds = gross - fee;
@@ -3572,7 +3895,9 @@ export function runV31Backtest(
           leveragedTimeStopExitsCount++;
         }
       }
-      if (pos.cluster === 'SAFFRON_ETF' || pos.category === 'COMMODITY_ETF') {
+      if (isSilverSell) {
+        silverTradesCount++;
+      } else if (pos.cluster === 'SAFFRON_ETF' || pos.category === 'COMMODITY_ETF') {
         saffronTradesCount++;
       }
 
@@ -3635,10 +3960,18 @@ export function runV31Backtest(
 
     // 3. Mark-to-Market Positions & Compute Fixed MAE (strictly on valid split/dividend-adjusted adjFinal)
     let heldEquityVal = 0;
+    let sectorEtfsValNow = 0;
+    let exportStocksValNow = 0;
+    let otherHeldValNow = 0;
     for (const pos of Object.values(positions)) {
       const barToday = ctx.barsBySymbolDate[pos.symbol]?.get(day.date);
       const px = cache.bySymbol[pos.symbol]?.price[i] || pos.avgCost;
-      heldEquityVal += pos.shares * px;
+      const posVal = pos.shares * px;
+      heldEquityVal += posVal;
+      const riskBucket = mapSymbolToRiskBucket(pos.symbol);
+      if (riskBucket === 'sectorEtfs') sectorEtfsValNow += posVal;
+      else if (riskBucket === 'exportStocks') exportStocksValNow += posVal;
+      else if (riskBucket === 'other') otherHeldValNow += posVal;
 
       if (px > pos.peakPrice) pos.peakPrice = px;
 
@@ -3667,6 +4000,50 @@ export function runV31Backtest(
     const tacticalGoldValNow = tacticalGoldUnits * goldPx;
     const totalGoldValNow = coreGoldValNow + tacticalGoldValNow;
     const totalEquityNow = akhzaHubCash + totalGoldValNow + pensionVault + heldEquityVal;
+
+    // Exact cash-flow-adjusted daily bucket PnL (inter-bucket transfers sum to 0)
+    const bucketValsToday = {
+      bullionGold: totalGoldValNow,
+      akhza: akhzaHubCash + pensionVault,
+      sectorEtfs: sectorEtfsValNow,
+      exportStocks: exportStocksValNow,
+      other: otherHeldValNow,
+    };
+    if (i === startIdx) {
+      prevRiskBucketVals = { ...bucketValsToday };
+    } else {
+      const flowToday = {
+        bullionGold: 0,
+        akhza: -pensionPaidToday,
+        sectorEtfs: 0,
+        exportStocks: 0,
+        other: 0,
+      };
+      for (let tIdx = tradesBeforeToday; tIdx < trades.length; tIdx++) {
+        const tr = trades[tIdx];
+        const targetBucket = mapSymbolToRiskBucket(tr.symbol);
+        if (tr.side === 'BUY') {
+          const totalCashOut = tr.grossAmount + tr.feeAndSlippage;
+          flowToday.akhza -= totalCashOut;
+          flowToday[targetBucket] += totalCashOut;
+        } else {
+          const netCashIn = tr.grossAmount - tr.feeAndSlippage;
+          flowToday.akhza += netCashIn;
+          flowToday[targetBucket] -= netCashIn;
+        }
+      }
+      cumRiskBucketPnl.bullionGold +=
+        bucketValsToday.bullionGold - prevRiskBucketVals.bullionGold - flowToday.bullionGold;
+      cumRiskBucketPnl.akhza +=
+        bucketValsToday.akhza - prevRiskBucketVals.akhza - flowToday.akhza;
+      cumRiskBucketPnl.sectorEtfs +=
+        bucketValsToday.sectorEtfs - prevRiskBucketVals.sectorEtfs - flowToday.sectorEtfs;
+      cumRiskBucketPnl.exportStocks +=
+        bucketValsToday.exportStocks - prevRiskBucketVals.exportStocks - flowToday.exportStocks;
+      cumRiskBucketPnl.other +=
+        bucketValsToday.other - prevRiskBucketVals.other - flowToday.other;
+      prevRiskBucketVals = { ...bucketValsToday };
+    }
     const coreGoldWeightPctNow =
       totalEquityNow > 0 ? (coreGoldValNow / totalEquityNow) * 100 : 0;
     if (checkboxes.enableCoreBullionGold && coreGoldWeightPctNow < minCoreGoldWeightPct) {
@@ -3795,7 +4172,13 @@ export function runV31Backtest(
       thresholdScale: simOpts.thresholdScale ?? 1.0,
       adtvCappedClusters: adtvCappedClustersToday,
       heldPositionsMap: heldMap,
+      daysSinceLastSilverSwitch: i - lastSilverSwitchIdx,
     });
+    for (let sIdx = 0; sIdx < dayEval.signals.length; sIdx++) {
+      if (dayEval.signals[sIdx].antiTrapVetoed && dayEval.signals[sIdx].actionType === 'BLOCKED') {
+        antiTrapVetoesCount++;
+      }
+    }
 
     // 6. Translate Today's Causal Signals into Strictly T+1 (or T+2) Pending Orders
     if (i < endIdx) {
@@ -3934,13 +4317,15 @@ export function runV31Backtest(
         }
       }
 
-      // Compute current bucket exposures to enforce strict isolated V31.4 risk budgets
+      // Compute current bucket exposures to enforce strict isolated V31.4/V32.0 risk budgets
       let currentLevVal = 0;
       let currentSaffronVal = 0;
+      let currentSilverVal = 0;
       let currentTacticalEqVal = 0;
       for (const pos of Object.values(positions)) {
         const v = pos.shares * (cache.bySymbol[pos.symbol]?.price[i] || pos.avgCost);
         if (pos.bucket === 'LEVERAGED_SNIPER') currentLevVal += v;
+        else if (pos.cluster === 'SILVER_ETF') currentSilverVal += v;
         else if (pos.cluster === 'SAFFRON_ETF') currentSaffronVal += v;
         else currentTacticalEqVal += v;
       }
@@ -3968,10 +4353,59 @@ export function runV31Backtest(
         pendingSellSyms.add(sig.symbol);
       }
 
-      // Process Entries (V31.4 Round Caps: Bucket 3 Curated Bourse 25% cap + Bucket 4 Saffron 10% cap + Optional Bucket 5 Leveraged 5% cap)
-      // Funded from Akhza > 10% Floor first, then Direct Gold > 45% Floor ONLY when asset is lagging Gold SMA90
+      // V32.0 Homogeneous Silver-to-Silver NAV Arbitrage Switch (T+1, 10d cooldown, strictly real NAV)
+      if ((checkboxes.enableSilverArbitrage ?? true) && i - lastSilverSwitchIdx >= SILVER_NAV_ARB_COOLDOWN_DAYS) {
+        const switchSig = dayEval.signals.find(
+          (s) =>
+            s.cluster === 'SILVER_ETF' &&
+            s.silverNavSwitchTarget &&
+            positions[s.symbol] &&
+            !pendingSellSyms.has(s.symbol) &&
+            !pendingBuySyms.has(s.silverNavSwitchTarget)
+        );
+        if (switchSig && switchSig.silverNavSwitchTarget) {
+          const posVal = positions[switchSig.symbol].shares * switchSig.priceToman;
+          if (posVal >= V31_MIN_ORDER_FLOOR_TOMAN * 1.15) {
+            pendingOrders.push({
+              symbol: switchSig.symbol,
+              cluster: 'SILVER_ETF',
+              bucket: 'TACTICAL_ROTATION',
+              side: 'SELL',
+              orderKind: 'EQUITY_SELL',
+              tranche: 2,
+              sellFraction: 1.0,
+              reason: `آربیتراژ همگن نقره: خروج از «${switchSig.symbol}» ← «${switchSig.silverNavSwitchTarget}» (اسپرد خالص +${(switchSig.silverNavSwitchSpreadPct ?? 0).toFixed(2)}٪)`,
+              executeAfterIdx: i + 1,
+              attemptsLeft: 3,
+              deferredFrictionPenalty: 0,
+              signalIdx: i,
+            });
+            pendingOrders.push({
+              symbol: switchSig.silverNavSwitchTarget,
+              cluster: 'SILVER_ETF',
+              bucket: 'TACTICAL_ROTATION',
+              side: 'BUY',
+              orderKind: 'EQUITY_BUY',
+              tranche: 1,
+              targetCapital: posVal * 0.99,
+              allowGoldFunding: false,
+              reason: `آربیتراژ همگن نقره: ورود به «${switchSig.silverNavSwitchTarget}» از «${switchSig.symbol}» (اسپرد خالص +${(switchSig.silverNavSwitchSpreadPct ?? 0).toFixed(2)}٪)`,
+              executeAfterIdx: i + 1,
+              attemptsLeft: 2,
+              deferredFrictionPenalty: 0,
+              signalIdx: i,
+            });
+            pendingSellSyms.add(switchSig.symbol);
+            pendingBuySyms.add(switchSig.silverNavSwitchTarget);
+          }
+        }
+      }
+
+      // Process Entries (V31.4/V32.0 Round Caps: Curated Bourse 25%, Silver 15%, Saffron 10%, Optional Leveraged 5%)
+      // Scarce capital competition strictly ordered by Unified Signal Arbiter Score (0..100 DESC)
       const maxSniperCapVal = totalEquityNow * 0.05;
       const maxSaffronCapVal = totalEquityNow * 0.1;
+      const maxSilverCapVal = totalEquityNow * SILVER_SLEEVE_MAX_WEIGHT;
       const maxTacticalCapVal = totalEquityNow * 0.25;
       let remainingAkhzaAbove10 = Math.max(0, akhzaHubCash - totalEquityNow * 0.1);
       let remainingGoldAbove45 = checkboxes.enableCoreBullionGold
@@ -3983,7 +4417,11 @@ export function runV31Backtest(
         if (sig.bucket === 'CORE_GOLD_SHIELD' || sig.bucket === 'AKHZA_HUB') continue;
         if (pendingBuySyms.has(sig.symbol)) continue;
 
-        const canUseGoldFunding = Boolean(checkboxes.enableCoreBullionGold && sig.isLaggingGoldSma90);
+        const isSilverEntry = sig.cluster === 'SILVER_ETF';
+        const canUseGoldFunding = Boolean(
+          checkboxes.enableCoreBullionGold &&
+            (sig.isLaggingGoldSma90 || (isSilverEntry && (sig.silverGsrZScore ?? 0) >= 1.5))
+        );
         const availableBudgetForSig =
           remainingAkhzaAbove10 + (canUseGoldFunding ? remainingGoldAbove45 : 0);
         if (availableBudgetForSig < 200_000_000) continue;
@@ -3991,6 +4429,10 @@ export function runV31Backtest(
         let targetAmt = sig.recommendedToman;
         if (sig.bucket === 'LEVERAGED_SNIPER') {
           const room = Math.max(0, maxSniperCapVal - currentLevVal);
+          targetAmt = Math.min(targetAmt, room);
+          if (targetAmt < 200_000_000) continue;
+        } else if (isSilverEntry) {
+          const room = Math.max(0, maxSilverCapVal - currentSilverVal);
           targetAmt = Math.min(targetAmt, room);
           if (targetAmt < 200_000_000) continue;
         } else if (sig.cluster === 'SAFFRON_ETF') {
@@ -4007,6 +4449,7 @@ export function runV31Backtest(
         if (finalAmt < 200_000_000) continue;
 
         if (sig.bucket === 'LEVERAGED_SNIPER') currentLevVal += finalAmt;
+        else if (isSilverEntry) currentSilverVal += finalAmt;
         else if (sig.cluster === 'SAFFRON_ETF') currentSaffronVal += finalAmt;
         else currentTacticalEqVal += finalAmt;
 
@@ -4020,6 +4463,10 @@ export function runV31Backtest(
         const delay = checkboxes.enableProtectionsAndBrake && sig.eodPumpTrap ? 2 : 1;
         if (delay === 2) eodPumpTrapsBlocked++;
         if (sig.tranche1BoostApplied) tranche1BoostCount++;
+        if (typeof sig.unifiedScore === 'number') {
+          unifiedScoreSum += sig.unifiedScore;
+          unifiedScoreSamples++;
+        }
         pendingOrders.push({
           symbol: sig.symbol,
           cluster: sig.cluster,
@@ -4070,6 +4517,20 @@ export function runV31Backtest(
       safeSkimVault: Math.round(pensionVault),
       goldShield: Math.round(totalGoldValNow),
       cpiIndex: Number(cpiNow.toFixed(2)),
+      bucketValues: {
+        bullionGold: Math.round(bucketValsToday.bullionGold),
+        akhza: Math.round(bucketValsToday.akhza),
+        sectorEtfs: Math.round(bucketValsToday.sectorEtfs),
+        exportStocks: Math.round(bucketValsToday.exportStocks),
+        other: Math.round(bucketValsToday.other),
+      },
+      bucketCumPnl: {
+        bullionGold: Math.round(cumRiskBucketPnl.bullionGold),
+        akhza: Math.round(cumRiskBucketPnl.akhza),
+        sectorEtfs: Math.round(cumRiskBucketPnl.sectorEtfs),
+        exportStocks: Math.round(cumRiskBucketPnl.exportStocks),
+        other: Math.round(cumRiskBucketPnl.other),
+      },
     });
 
     const yEntry = yearlyStats.get(day.jYear);
@@ -4144,6 +4605,7 @@ export function runV31Backtest(
     realizedByBucket.SECTOR_ETF.pnl +
     realizedByBucket.LEVERAGED_ETF.pnl +
     realizedByBucket.SAFFRON_ETF.pnl +
+    realizedByBucket.SILVER_ETF.pnl +
     realizedByBucket.STOCK.pnl +
     realizedByBucket.AKHZA_HUB.pnl;
   const residual = totalNetPnl - rawBucketsSum;
@@ -4180,6 +4642,15 @@ export function runV31Backtest(
       source: 'باکت ۴: زعفران فصلی مهر تا بهمن (سقف ۱۰٪)',
       bucketKey: 'SAFFRON_ETF',
     },
+    ...(ctx.loadedSilverEtfs.length > 0 || silverTradesCount > 0
+      ? [
+          {
+            sourceKey: 'SILVER_ETF' as PnLAttributionRow['sourceKey'],
+            source: 'اسلیو نقره V32.0: صندوق‌های نقره و گواهی شمش (GSR + آربیتراژ NAV · سقف ۱۵٪)',
+            bucketKey: 'SILVER_ETF' as keyof typeof realizedByBucket,
+          },
+        ]
+      : []),
     {
       sourceKey: 'STOCK',
       source: 'باکت ۳: ۵ لیدر صادراتی منتخب (فملی، فولاد، نوری، شپدیس، شپنا)',
@@ -4393,9 +4864,20 @@ export function runV31Backtest(
   const resolvedCuratedStockTrades = Math.max(smartStockFallbackTradesCount, stockFallbackExecTrades);
   const resolvedSaffronTrades = Math.max(saffronTradesCount, saffronExecTrades);
 
+  const latestSilverGsrSym = ctx.loadedSilverEtfs[0] ?? null;
+  const latestGsrRec = latestSilverGsrSym ? cache.bySymbol[latestSilverGsrSym] : null;
+  const latestGsrRatio =
+    latestGsrRec && latestGsrRec.gsrRatio[endIdx] > 0
+      ? Number(latestGsrRec.gsrRatio[endIdx].toFixed(4))
+      : null;
+  const latestGsrZScore =
+    latestGsrRec && latestGsrRec.gsrRatio[endIdx] > 0
+      ? Number(latestGsrRec.gsrZScore[endIdx].toFixed(2))
+      : null;
+
   const v31Audit: V31AuditMetadata = {
-    engine: 'Banker Online V31.4 Gold-Home (Strict Real-Data Mode)',
-    engineVersion: 'V31.4_GOLD_HOME',
+    engine: 'Banker Online V32.0 Unified Signal Arbiter (Strict Real-Data Mode)',
+    engineVersion: 'V32.0_UNIFIED_ARBITER',
     trueAkhzaSharpeRatio: Number(trueAkhzaSharpeRatio.toFixed(2)),
     maxOpenDrawdownMaePct: Number(maxOpenMaePct.toFixed(1)),
     maeWorstTicker,
@@ -4446,6 +4928,36 @@ export function runV31Backtest(
     activeCheckboxes: checkboxes,
     oosValidation: blindOos14041405,
     blindOos14041405,
+    silverStats: {
+      loadedSilverSymbols: [...ctx.loadedSilverEtfs],
+      hasRealSilverData: ctx.loadedSilverEtfs.length > 0,
+      silverTradesCount,
+      silverNavArbitrageSwitchesCount,
+      silverGsrEntriesCount,
+      silverBucketPnlToman: Math.round(realizedByBucket.SILVER_ETF.pnl),
+      latestGsrRatio,
+      latestGsrZScore,
+      statusNoteFa:
+        ctx.loadedSilverEtfs.length > 0
+          ? `صندوق‌های نقره بارگذاری‌شده: ${ctx.loadedSilverEtfs.join('، ')} (${silverTradesCount} معامله، ${silverNavArbitrageSwitchesCount} آربیتراژ NAV)`
+          : 'فایل واقعی صندوق نقره آپلود نشده است (باکت نقره غیرفعال بدون داده ساختگی)',
+    },
+    unifiedArbiterSummary: {
+      totalScoredSignals: unifiedScoreSamples,
+      antiTrapVetoesCount,
+      avgExecutedUnifiedScore:
+        unifiedScoreSamples > 0 ? Number((unifiedScoreSum / unifiedScoreSamples).toFixed(1)) : 0,
+      capitalCompetitionRanksUsed: unifiedScoreSamples,
+      topRankedSymbol: null,
+      topRankedScore:
+        unifiedScoreSamples > 0 ? Number((unifiedScoreSum / unifiedScoreSamples).toFixed(1)) : null,
+      scoringWeights: {
+        thermometerDepthMax: 50,
+        goldRelativeLagMax: 20,
+        levyAreaConfirmMax: 15,
+        ownMicrostructureMax: 15,
+      },
+    },
   };
 
   // Final Vault Snapshot
@@ -4556,6 +5068,7 @@ export function runV31Backtest(
     sensitivity,
   };
   const gatesSummary = computeV314Gates(result, gateOptions);
+  v31Audit.v320Gates = gatesSummary;
   v31Audit.v314Gates = gatesSummary;
   v31Audit.v313Gates = gatesSummary;
   v31Audit.realityCheck = evaluateV314RealityCheck(result, gateOptions);
@@ -4915,13 +5428,13 @@ export function evaluateV314RealityCheck(
     passedCount === gates.length ? 'PASS' : passedCount >= 3 ? 'PARTIAL' : 'FAIL';
   const overallLabelFa =
     overallStatus === 'PASS'
-      ? `تأیید کامل واقع‌بینانه V31.4 (${passedCount}/${gates.length})`
+      ? `تأیید کامل واقع‌بینانه V32.0 (${passedCount}/${gates.length})`
       : overallStatus === 'PARTIAL'
-        ? `تأیید نسبی V31.4 (${passedCount}/${gates.length})`
-        : `هشدار ممیزی V31.4 (${passedCount}/${gates.length})`;
+        ? `تأیید نسبی V32.0 (${passedCount}/${gates.length})`
+        : `هشدار ممیزی V32.0 (${passedCount}/${gates.length})`;
 
   return {
-    engineVersion: 'V31.4_GOLD_HOME',
+    engineVersion: 'V32.0_UNIFIED_ARBITER',
     passedCount,
     totalGates: gates.length,
     overallStatus,

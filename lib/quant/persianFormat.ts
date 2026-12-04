@@ -36,6 +36,9 @@ export function tsetmcBarRialToToman(bar: SanitizedBar): SanitizedBar {
     adjLow: rialToToman(bar.adjLow),
     dpsAmount: rialToToman(bar.dpsAmount),
     value: safeValue,
+    ...(bar.nav !== undefined && Number.isFinite(bar.nav) && bar.nav > 0
+      ? { nav: rialToToman(bar.nav) }
+      : {}),
   };
 }
 

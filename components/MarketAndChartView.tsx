@@ -6,6 +6,7 @@ import { resolveAssetSpec } from '@/lib/quant/registry';
 import { TsetmcFeedStatus, TsetmcTickerQuote } from '@/lib/quant/tsetmcService';
 import TsetmcPriceChart from './TsetmcPriceChart';
 import IranMarketIntelligencePanel from './IranMarketIntelligencePanel';
+import SymbolBubbleMathLab from './SymbolBubbleMathLab';
 import {
   ArrowUpLeft,
   RefreshCw,
@@ -328,6 +329,9 @@ export default function MarketAndChartView({
         onSelectSymbol={setSelectedSymbol}
         onOpenExecutionForSymbol={onOpenExecutionForSymbol}
       />
+
+      {/* Symbol Bubble Mathematics & Daily vs Monthly Profitability Lab */}
+      <SymbolBubbleMathLab liveQuotes={quotes} />
     </div>
   );
 }

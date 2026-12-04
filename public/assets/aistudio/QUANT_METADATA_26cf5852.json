@@ -1,0 +1,684 @@
+{
+  "source": "TSETMC_CDN_FIPIRAN_HARVESTER_V12",
+  "version": "V12_V32_0_UNIFIED",
+  "totalSymbols": 44,
+  "latestDate": "2026-11-30",
+  "latestJDate": "1405-09-09",
+  "usdFreeToman": 295000,
+  "usdNimaToman": 195372,
+  "akhzaYtm": 43.87,
+  "silverSymbolsLoaded": [
+    "نقران",
+    "سیلور",
+    "نقرآبی",
+    "نقرما",
+    "نقراتی",
+    "سیمین",
+    "ماه",
+    "آرژان",
+    "سیوان",
+    "سپید",
+    "ناب",
+    "شمس"
+  ],
+  "macroRows": 1450,
+  "generatedAt": "2026-12-01 10:43:54",
+  "preFlightAudit": {
+    "validFilesCount": 89,
+    "rejectedZeroRowFiles": [],
+    "duplicateInsCodesBlocked": [],
+    "nanRowsScrubbed": 0,
+    "passed": true
+  },
+  "liveSnapshot": {
+    "gold": {
+      "عیار": {
+        "closeRial": 699023.0,
+        "navRial": null
+      },
+      "لوتوس": {
+        "closeRial": 4430.0,
+        "navRial": null
+      },
+      "طلا": {
+        "closeRial": 179820.0,
+        "navRial": null
+      },
+      "کهربا": {
+        "closeRial": 243047.0,
+        "navRial": null
+      }
+    },
+    "silver": {
+      "نقران": {
+        "closeRial": 10838.0,
+        "navRial": null
+      },
+      "سیلور": {
+        "closeRial": 11551.0,
+        "navRial": null
+      },
+      "نقرآبی": {
+        "closeRial": 11722.0,
+        "navRial": null
+      },
+      "نقرما": {
+        "closeRial": 10000.0,
+        "navRial": null
+      },
+      "نقراتی": {
+        "closeRial": 9424.0,
+        "navRial": null
+      },
+      "سیمین": {
+        "closeRial": 11307.0,
+        "navRial": null
+      },
+      "ماه": {
+        "closeRial": 10000.0,
+        "navRial": null
+      },
+      "آرژان": {
+        "closeRial": 10730.0,
+        "navRial": null
+      },
+      "سیوان": {
+        "closeRial": 10000.0,
+        "navRial": null
+      },
+      "سپید": {
+        "closeRial": 14470.0,
+        "navRial": null
+      },
+      "ناب": {
+        "closeRial": 86699.0,
+        "navRial": null
+      },
+      "شمس": {
+        "closeRial": 12540.0,
+        "navRial": null
+      }
+    },
+    "macro": {
+      "usdFreeToman": 295000,
+      "usdNimaToman": 195372,
+      "akhzaYtmPct": 43.87,
+      "akhzaSampleCount": 9,
+      "latestTedpix": 9182181.9
+    }
+  },
+  "symbols": {
+    "عیار": {
+      "symbol": "عیار",
+      "category": "GOLD_ETF",
+      "insCode": "34144395039913458",
+      "rows": 1450,
+      "ownRows": 1450,
+      "navRows": 0,
+      "firstDate": "1399-08-25",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 699023.0,
+      "lastNavRial": null
+    },
+    "لوتوس": {
+      "symbol": "لوتوس",
+      "category": "GOLD_ETF",
+      "insCode": "59142194115401696",
+      "rows": 1450,
+      "ownRows": 1450,
+      "navRows": 0,
+      "firstDate": "1399-08-25",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 4430.0,
+      "lastNavRial": null
+    },
+    "طلا": {
+      "symbol": "طلا",
+      "category": "GOLD_ETF",
+      "insCode": "46700660505281786",
+      "rows": 1450,
+      "ownRows": 1450,
+      "navRows": 0,
+      "firstDate": "1399-08-25",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 179820.0,
+      "lastNavRial": null
+    },
+    "کهربا": {
+      "symbol": "کهربا",
+      "category": "GOLD_ETF",
+      "insCode": "25559236668122210",
+      "rows": 1294,
+      "ownRows": 1274,
+      "navRows": 0,
+      "firstDate": "1400-04-15",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 243047.0,
+      "lastNavRial": null
+    },
+    "کارا": {
+      "symbol": "کارا",
+      "category": "FIXED_INCOME_ETF",
+      "insCode": "71843282162462661",
+      "rows": 1238,
+      "ownRows": 1201,
+      "navRows": 0,
+      "firstDate": "1400-07-12",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 39551.0,
+      "lastNavRial": null
+    },
+    "اهرم": {
+      "symbol": "اهرم",
+      "category": "LEVERAGED_ETF",
+      "insCode": "17914401175772326",
+      "rows": 1186,
+      "ownRows": 1120,
+      "navRows": 0,
+      "firstDate": "1400-09-29",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 106104.0,
+      "lastNavRial": null
+    },
+    "شتاب": {
+      "symbol": "شتاب",
+      "category": "LEVERAGED_ETF",
+      "insCode": "64216772923447100",
+      "rows": 845,
+      "ownRows": 781,
+      "navRows": 0,
+      "firstDate": "1402-03-08",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 80545.0,
+      "lastNavRial": null
+    },
+    "موج": {
+      "symbol": "موج",
+      "category": "LEVERAGED_ETF",
+      "insCode": "67141987086032267",
+      "rows": 743,
+      "ownRows": 667,
+      "navRows": 0,
+      "firstDate": "1402-08-06",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 139473.0,
+      "lastNavRial": null
+    },
+    "توان": {
+      "symbol": "توان",
+      "category": "LEVERAGED_ETF",
+      "insCode": "41927452991671109",
+      "rows": 978,
+      "ownRows": 908,
+      "navRows": 0,
+      "firstDate": "1401-08-11",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 108564.0,
+      "lastNavRial": null
+    },
+    "جهش": {
+      "symbol": "جهش",
+      "category": "LEVERAGED_ETF",
+      "insCode": "7681671915916933",
+      "rows": 837,
+      "ownRows": 762,
+      "navRows": 0,
+      "firstDate": "1402-03-22",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 71530.0,
+      "lastNavRial": null
+    },
+    "بیدار": {
+      "symbol": "بیدار",
+      "category": "LEVERAGED_ETF",
+      "insCode": "44604318643489231",
+      "rows": 588,
+      "ownRows": 528,
+      "navRows": 0,
+      "firstDate": "1403-04-02",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 94387.0,
+      "lastNavRial": null
+    },
+    "پالایش": {
+      "symbol": "پالایش",
+      "category": "SECTOR_ETF",
+      "insCode": "67675656072510693",
+      "rows": 1450,
+      "ownRows": 1352,
+      "navRows": 0,
+      "firstDate": "1399-08-25",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 694123.0,
+      "lastNavRial": null
+    },
+    "پتروآگاه": {
+      "symbol": "پتروآگاه",
+      "category": "SECTOR_ETF",
+      "insCode": "37828981835497620",
+      "rows": 911,
+      "ownRows": 832,
+      "navRows": 0,
+      "firstDate": "1401-11-19",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 51252.0,
+      "lastNavRial": null
+    },
+    "پتروداریوش": {
+      "symbol": "پتروداریوش",
+      "category": "SECTOR_ETF",
+      "insCode": "2019449432639594",
+      "rows": 795,
+      "ownRows": 686,
+      "navRows": 0,
+      "firstDate": "1402-05-18",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 34993.0,
+      "lastNavRial": null
+    },
+    "فلزفارابی": {
+      "symbol": "فلزفارابی",
+      "category": "SECTOR_ETF",
+      "insCode": "43664630566988630",
+      "rows": 766,
+      "ownRows": 689,
+      "navRows": 0,
+      "firstDate": "1402-07-01",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 53014.0,
+      "lastNavRial": null
+    },
+    "متال": {
+      "symbol": "متال",
+      "category": "SECTOR_ETF",
+      "insCode": "70515583859928047",
+      "rows": 765,
+      "ownRows": 693,
+      "navRows": 0,
+      "firstDate": "1402-07-04",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 53465.0,
+      "lastNavRial": null
+    },
+    "آذرین": {
+      "symbol": "آذرین",
+      "category": "SECTOR_ETF",
+      "insCode": "43358402418932595",
+      "rows": 762,
+      "ownRows": 684,
+      "navRows": 0,
+      "firstDate": "1402-07-08",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 55444.0,
+      "lastNavRial": null
+    },
+    "استیل": {
+      "symbol": "استیل",
+      "category": "SECTOR_ETF",
+      "insCode": "24907784641855842",
+      "rows": 819,
+      "ownRows": 748,
+      "navRows": 0,
+      "firstDate": "1402-04-17",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 48092.0,
+      "lastNavRial": null
+    },
+    "فملی": {
+      "symbol": "فملی",
+      "category": "STOCK",
+      "insCode": "35425587644337450",
+      "rows": 1450,
+      "ownRows": 1450,
+      "navRows": 0,
+      "firstDate": "1399-08-25",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 28140.0,
+      "lastNavRial": null
+    },
+    "فولاد": {
+      "symbol": "فولاد",
+      "category": "STOCK",
+      "insCode": "46348559193224090",
+      "rows": 1450,
+      "ownRows": 1450,
+      "navRows": 0,
+      "firstDate": "1399-08-25",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 5910.0,
+      "lastNavRial": null
+    },
+    "فخوز": {
+      "symbol": "فخوز",
+      "category": "STOCK",
+      "insCode": "28864540805361867",
+      "rows": 1450,
+      "ownRows": 1450,
+      "navRows": 0,
+      "firstDate": "1399-08-25",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 4210.0,
+      "lastNavRial": null
+    },
+    "کگل": {
+      "symbol": "کگل",
+      "category": "STOCK",
+      "insCode": "35700344742885862",
+      "rows": 1450,
+      "ownRows": 1450,
+      "navRows": 0,
+      "firstDate": "1399-08-25",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 4710.0,
+      "lastNavRial": null
+    },
+    "کچاد": {
+      "symbol": "کچاد",
+      "category": "STOCK",
+      "insCode": "18027801615184692",
+      "rows": 1450,
+      "ownRows": 1450,
+      "navRows": 0,
+      "firstDate": "1399-08-25",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 3770.0,
+      "lastNavRial": null
+    },
+    "نوری": {
+      "symbol": "نوری",
+      "category": "STOCK",
+      "insCode": "19040514831923530",
+      "rows": 1450,
+      "ownRows": 1450,
+      "navRows": 0,
+      "firstDate": "1399-08-25",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 48230.0,
+      "lastNavRial": null
+    },
+    "شپدیس": {
+      "symbol": "شپدیس",
+      "category": "STOCK",
+      "insCode": "20562694899904339",
+      "rows": 1450,
+      "ownRows": 1450,
+      "navRows": 0,
+      "firstDate": "1399-08-25",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 14380.0,
+      "lastNavRial": null
+    },
+    "زاگرس": {
+      "symbol": "زاگرس",
+      "category": "STOCK",
+      "insCode": "13235547361447092",
+      "rows": 1450,
+      "ownRows": 1450,
+      "navRows": 0,
+      "firstDate": "1399-08-24",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 178000.0,
+      "lastNavRial": null
+    },
+    "شاراک": {
+      "symbol": "شاراک",
+      "category": "STOCK",
+      "insCode": "7711282667602555",
+      "rows": 1450,
+      "ownRows": 1450,
+      "navRows": 0,
+      "firstDate": "1399-08-25",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 46280.0,
+      "lastNavRial": null
+    },
+    "مارون": {
+      "symbol": "مارون",
+      "category": "STOCK",
+      "insCode": "53449700212786324",
+      "rows": 1450,
+      "ownRows": 1450,
+      "navRows": 0,
+      "firstDate": "1399-08-24",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 33610.0,
+      "lastNavRial": null
+    },
+    "شپنا": {
+      "symbol": "شپنا",
+      "category": "STOCK",
+      "insCode": "7745894403636165",
+      "rows": 1450,
+      "ownRows": 1450,
+      "navRows": 0,
+      "firstDate": "1399-08-25",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 13400.0,
+      "lastNavRial": null
+    },
+    "شبندر": {
+      "symbol": "شبندر",
+      "category": "STOCK",
+      "insCode": "35366681030756042",
+      "rows": 1450,
+      "ownRows": 1450,
+      "navRows": 0,
+      "firstDate": "1399-08-25",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 13650.0,
+      "lastNavRial": null
+    },
+    "سافرون": {
+      "symbol": "سافرون",
+      "category": "COMMODITY_ETF",
+      "insCode": "51200575796028449",
+      "rows": 1415,
+      "ownRows": 1397,
+      "navRows": 0,
+      "firstDate": "1399-10-14",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 72780.0,
+      "lastNavRial": null
+    },
+    "نهال": {
+      "symbol": "نهال",
+      "category": "COMMODITY_ETF",
+      "insCode": "12913156843322499",
+      "rows": 1418,
+      "ownRows": 1397,
+      "navRows": 0,
+      "firstDate": "1399-10-09",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 72762.0,
+      "lastNavRial": null
+    },
+    "نقران": {
+      "symbol": "نقران",
+      "category": "SILVER_ETF",
+      "insCode": "41483334879559487",
+      "rows": 213,
+      "ownRows": 189,
+      "navRows": 0,
+      "firstDate": "1404-10-21",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 10838.0,
+      "lastNavRial": null
+    },
+    "سیلور": {
+      "symbol": "سیلور",
+      "category": "SILVER_ETF",
+      "insCode": "18156575395080321",
+      "rows": 228,
+      "ownRows": 204,
+      "navRows": 0,
+      "firstDate": "1404-09-29",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 11551.0,
+      "lastNavRial": null
+    },
+    "نقرآبی": {
+      "symbol": "نقرآبی",
+      "category": "SILVER_ETF",
+      "insCode": "8620139816622134",
+      "rows": 228,
+      "ownRows": 204,
+      "navRows": 0,
+      "firstDate": "1404-09-29",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 11722.0,
+      "lastNavRial": null
+    },
+    "نقرما": {
+      "symbol": "نقرما",
+      "category": "SILVER_ETF",
+      "insCode": "65749629317359157",
+      "rows": 9,
+      "ownRows": 2,
+      "navRows": 0,
+      "firstDate": "1405-08-27",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 10000.0,
+      "lastNavRial": null
+    },
+    "نقراتی": {
+      "symbol": "نقراتی",
+      "category": "SILVER_ETF",
+      "insCode": "63283084239560679",
+      "rows": 43,
+      "ownRows": 27,
+      "navRows": 0,
+      "firstDate": "1405-07-11",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 9424.0,
+      "lastNavRial": null
+    },
+    "سیمین": {
+      "symbol": "سیمین",
+      "category": "SILVER_ETF",
+      "insCode": "33761569293467411",
+      "rows": 228,
+      "ownRows": 204,
+      "navRows": 0,
+      "firstDate": "1404-09-29",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 11307.0,
+      "lastNavRial": null
+    },
+    "ماه": {
+      "symbol": "ماه",
+      "category": "SILVER_ETF",
+      "insCode": "36864931259421801",
+      "rows": 29,
+      "ownRows": 2,
+      "navRows": 0,
+      "firstDate": "1405-07-29",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 10000.0,
+      "lastNavRial": null
+    },
+    "آرژان": {
+      "symbol": "آرژان",
+      "category": "SILVER_ETF",
+      "insCode": "57643967123480136",
+      "rows": 31,
+      "ownRows": 12,
+      "navRows": 0,
+      "firstDate": "1405-07-27",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 10730.0,
+      "lastNavRial": null
+    },
+    "سیوان": {
+      "symbol": "سیوان",
+      "category": "SILVER_ETF",
+      "insCode": "22408576518472282",
+      "rows": 2,
+      "ownRows": 0,
+      "navRows": 0,
+      "firstDate": "1405-09-08",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 10000.0,
+      "lastNavRial": null
+    },
+    "سپید": {
+      "symbol": "سپید",
+      "category": "SILVER_ETF",
+      "insCode": "45519261544951819",
+      "rows": 1450,
+      "ownRows": 1154,
+      "navRows": 0,
+      "firstDate": "1399-08-25",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 14470.0,
+      "lastNavRial": null
+    },
+    "ناب": {
+      "symbol": "ناب",
+      "category": "SILVER_ETF",
+      "insCode": "30582275818828857",
+      "rows": 953,
+      "ownRows": 849,
+      "navRows": 0,
+      "firstDate": "1401-09-19",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 86699.0,
+      "lastNavRial": null
+    },
+    "شمس": {
+      "symbol": "شمس",
+      "category": "SILVER_ETF",
+      "insCode": "59522975635235187",
+      "rows": 644,
+      "ownRows": 382,
+      "navRows": 0,
+      "firstDate": "1402-12-28",
+      "lastDate": "1405-09-09",
+      "lastGDate": "2026-11-30",
+      "lastCloseRial": 12540.0,
+      "lastNavRial": null
+    }
+  }
+}

@@ -3,8 +3,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { PrecomputedMarket } from '@/lib/quant/backtestEngine';
 import {
-  inferSymbolFromFilename,
-  normalizePersianText,
+  classifyCsvText,
+  inferSymbolFromCsvContent,
   parseMacroCsv,
   parseOwnCsv,
   parsePriceCsv,
@@ -457,18 +457,11 @@ export default function UnifiedCockpitView({
 
       for (const f of files) {
         const txt = await f.text();
-        const firstLine = normalizePersianText(txt.split(/\r?\n/)[0] ?? '').toLowerCase();
-        if (
-          firstLine.includes('adj final') ||
-          (firstLine.includes('j-date') && firstLine.includes('close')) ||
-          (firstLine.includes('date') && firstLine.includes('close'))
-        ) {
-          priceMap.set(inferSymbolFromFilename(f.name), { text: txt, fileName: f.name });
-        } else if (
-          firstLine.includes('inst_buy_vol') ||
-          firstLine.includes('retail_buy_vol')
-        ) {
-          ownMap.set(inferSymbolFromFilename(f.name), { text: txt, fileName: f.name });
+        const kind = classifyCsvText(txt);
+        if (kind === 'PRICE') {
+          priceMap.set(inferSymbolFromCsvContent(txt, f.name), { text: txt, fileName: f.name });
+        } else if (kind === 'OWN') {
+          ownMap.set(inferSymbolFromCsvContent(txt, f.name), { text: txt, fileName: f.name });
         } else {
           const macro = parseMacroCsv(txt, f.name);
           if (macro && macro.bars.length > 0) macroDataset = macro;

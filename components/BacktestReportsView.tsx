@@ -3,8 +3,12 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { Download, Printer } from 'lucide-react';
 import { exportBacktestTradesToSafeCsv } from '@/lib/quant/backtestEngine';
+import { getDetailedBullionStatArbReport } from '@/lib/quant/bullionStatArbReport';
+import { buildFourPillarQuantSnapshot } from '@/lib/quant/fourPillarQuantEngine';
+import type { QuantLoopholeDiagnosticsBundle } from '@/lib/quant/iranQuantMath';
 import { BacktestResult, FeatureFlags } from '@/lib/quant/types';
 import DataCoverageAuditTable from './DataCoverageAuditTable';
+import DrawdownRiskAttributionD3 from './DrawdownRiskAttributionD3';
 import EquityChart from './EquityChart';
 import MacroTrendsChart from './MacroTrendsChart';
 import QuantValidationCard from './QuantValidationCard';
@@ -13,6 +17,7 @@ import RealYieldContractionChart from './RealYieldContractionChart';
 interface BacktestReportsViewProps {
   result: BacktestResult;
   flags: FeatureFlags;
+  quantLoopholeDiagnostics?: QuantLoopholeDiagnosticsBundle | null;
   onGoToDataTab?: () => void;
 }
 
@@ -31,6 +36,7 @@ function fmtSignedPct(val: number): string {
 export default function BacktestReportsView({
   result,
   flags,
+  quantLoopholeDiagnostics,
   onGoToDataTab,
 }: BacktestReportsViewProps) {
   const [tradeFilter, setTradeFilter] = useState<'ALL' | 'BUY' | 'SELL'>('ALL');
@@ -61,6 +67,51 @@ export default function BacktestReportsView({
     URL.revokeObjectURL(url);
   }, [result.trades]);
 
+  const handleExportFullReportJson = useCallback(() => {
+    const payload = {
+      exportedAtIso: new Date().toISOString(),
+      v31Backtest: {
+        blocked: Boolean(result.blocked),
+        blockReason: result.blockReason ?? null,
+        goldBenchmarkSymbol: result.goldBenchmarkSymbol ?? null,
+        overlapRange: {
+          startDate: result.overlapStartDate ?? null,
+          startJDate: result.overlapStartJDate ?? null,
+          endDate: result.overlapEndDate ?? null,
+          endJDate: result.overlapEndJDate ?? null,
+        },
+        summary: result.blocked
+          ? null
+          : {
+              cagrPct: result.cagrPct,
+              realCagrPct: result.realCagrPct,
+              goldCagrPct: result.goldCagrPct,
+              winRatePct: result.winRatePct,
+              maxDdPct: result.maxDdPct,
+              sharpeRatio: result.sharpeRatio,
+              finalEquityToman: result.finalEquity,
+              totalTrades: result.totalTrades,
+            },
+        v31Audit: result.blocked ? null : (result.v31Audit ?? null),
+        pnlAttribution: result.blocked ? [] : result.pnlAttribution,
+        yearlyPerformance: result.blocked ? [] : result.yearlyPerformance,
+        trades: result.blocked ? [] : result.trades,
+      },
+      bullionStatArbBacktest: getDetailedBullionStatArbReport(),
+      fourPillarQuantSnapshot: buildFourPillarQuantSnapshot(),
+      quantLoopholeDiagnostics: quantLoopholeDiagnostics ?? null,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'banker_online_full_backtest_report.json';
+    a.click();
+    URL.revokeObjectURL(url);
+  }, [result, quantLoopholeDiagnostics]);
+
   if (result.blocked) {
     return (
       <div className="space-y-6">
@@ -71,16 +122,32 @@ export default function BacktestReportsView({
             </h2>
             <p className="text-xs sm:text-sm text-rose-800">{result.blockReason}</p>
           </div>
-          {onGoToDataTab && (
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={onGoToDataTab}
-              className="px-4 py-2 text-xs font-medium bg-teal-700 hover:bg-teal-800 text-white rounded-lg transition-colors whitespace-nowrap shrink-0"
+              data-testid="reports-export-json-btn"
+              onClick={handleExportFullReportJson}
+              className="px-3.5 py-2 text-xs font-medium bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
             >
-              آپلود فایل ZIP یا CSV طلا (لوتوس / عیار)
+              <Download className="w-3.5 h-3.5" />
+              <span>دانلود گزارش JSON کامل</span>
             </button>
-          )}
+            {onGoToDataTab && (
+              <button
+                type="button"
+                onClick={onGoToDataTab}
+                className="px-4 py-2 text-xs font-medium bg-teal-700 hover:bg-teal-800 text-white rounded-lg transition-colors whitespace-nowrap shrink-0"
+              >
+                آپلود فایل ZIP یا CSV طلا (لوتوس / عیار)
+              </button>
+            )}
+          </div>
         </div>
+
+        <DrawdownRiskAttributionD3
+          result={result}
+          onGoToDataTab={onGoToDataTab}
+        />
 
         <RealYieldContractionChart
           result={result}
@@ -112,6 +179,15 @@ export default function BacktestReportsView({
           خروجی گزارش علمی بک‌تست و دفترچه معاملات واقعی
         </span>
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-testid="reports-export-json-btn"
+            onClick={handleExportFullReportJson}
+            className="px-3 py-1.5 text-xs font-medium text-slate-800 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors inline-flex items-center gap-1.5"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>دانلود گزارش JSON کامل</span>
+          </button>
           <button
             type="button"
             data-testid="reports-export-csv-btn"
@@ -247,6 +323,12 @@ export default function BacktestReportsView({
             ? 'سبد بنکدار V28'
             : 'سبد بنکدار V27'
         }
+      />
+
+      {/* D3.js 4-Bucket Portfolio Drawdown Risk Attribution */}
+      <DrawdownRiskAttributionD3
+        result={result}
+        onGoToDataTab={onGoToDataTab}
       />
 
       {/* Macro Real Yield Contraction AreaChart (CPI_Annual vs Akhza_YTM & Gold) */}

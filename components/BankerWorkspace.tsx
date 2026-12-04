@@ -44,6 +44,7 @@ import {
 } from '@/lib/quant/pmsEngine';
 import { runAllBacktestScenarios } from '@/lib/quant/scenarioMatrix';
 import { buildStrategyDiagnosticsPayload } from '@/lib/quant/executionDiagnostics';
+import { buildQuantLoopholeDiagnostics } from '@/lib/quant/iranQuantMath';
 import {
   buildPortfolioRiskSnapshot,
   buildStrategyReturnsPayload,
@@ -67,13 +68,18 @@ import {
   V31Checkboxes,
   VaultState,
 } from '@/lib/quant/types';
-import dynamic from 'next/dynamic';
+import BacktestReportsView from './BacktestReportsView';
+import ColabExportView from './ColabExportView';
+import DataRegistryView from './DataRegistryView';
 import ExecutionTimingAdvisorCard, {
   AdvisorExternalOrderRequest,
   AdvisorSignalPreset,
 } from './ExecutionTimingAdvisorCard';
+import FourPillarQuantLabPanel from './FourPillarQuantLabPanel';
+import LivePmsView from './LivePmsView';
 import MarketAndChartView from './MarketAndChartView';
 import PortfolioRiskMetricsCard from './PortfolioRiskMetricsCard';
+import ScenarioComparisonView from './ScenarioComparisonView';
 import StrategyDiagnosticsPanel from './StrategyDiagnosticsPanel';
 import StrategyReturnsChart from './StrategyReturnsChart';
 import TodayCockpitView from './TodayCockpitView';
@@ -81,37 +87,11 @@ import {
   TsetmcSyncNotificationToast,
   TsetmcSyncStatusBar,
 } from './TsetmcSyncStatusBar';
+import V31CommandCenter from './V31CommandCenter';
 import WidgetErrorBoundary from './WidgetErrorBoundary';
 import { BankerGlossaryProvider, GlossaryTriggerButton } from './BankerGlossaryProvider';
 
 export type WorkspaceUiMode = 'simple' | 'pro';
-
-function TabLoadingFallback() {
-  return (
-    <div className="rounded-xl border border-slate-200/80 bg-white p-8 text-center text-sm text-slate-600">
-      در حال بارگذاری بخش انتخاب‌شده...
-    </div>
-  );
-}
-
-const BacktestReportsView = dynamic(() => import('./BacktestReportsView'), {
-  loading: TabLoadingFallback,
-});
-const LivePmsView = dynamic(() => import('./LivePmsView'), {
-  loading: TabLoadingFallback,
-});
-const DataRegistryView = dynamic(() => import('./DataRegistryView'), {
-  loading: TabLoadingFallback,
-});
-const ColabExportView = dynamic(() => import('./ColabExportView'), {
-  loading: TabLoadingFallback,
-});
-const ScenarioComparisonView = dynamic(() => import('./ScenarioComparisonView'), {
-  loading: TabLoadingFallback,
-});
-const V31CommandCenter = dynamic(() => import('./V31CommandCenter'), {
-  loading: TabLoadingFallback,
-});
 
 type TabId =
   | 'v31'
@@ -119,6 +99,7 @@ type TabId =
   | 'execution'
   | 'pms'
   | 'market'
+  | 'four_pillars'
   | 'reports'
   | 'scenarios'
   | 'data'
@@ -129,7 +110,7 @@ const PRIMARY_NAV_ITEMS: {
   label: string;
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
-  { id: 'v31', label: 'مرکز فرمان V31', icon: Gauge },
+  { id: 'v31', label: 'مرکز فرمان V32.0', icon: Gauge },
   { id: 'today', label: 'سبد و فایل‌ها', icon: Compass },
   { id: 'execution', label: 'میز اجرا', icon: Sparkles },
   { id: 'pms', label: 'دفتر حساب', icon: Briefcase },
@@ -143,15 +124,21 @@ const QUANT_LAB_NAV_ITEMS: {
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
   {
+    id: 'four_pillars',
+    label: 'موتور ۴ رکن کوانت (علم جدید)',
+    descFa: 'ریزساختار ۵ سطح و هاوکز، رژیم HMM و کالمن، NLP کدال و پورتفوی HRP/DSR',
+    icon: Sparkles,
+  },
+  {
     id: 'reports',
-    label: 'گزارش بکتست و نمودار V31',
-    descFa: 'مقایسه عملکرد، افت سرمایه و دیاگرام لغزش اجرای V31',
+    label: 'گزارش بکتست و نمودار V32.0',
+    descFa: 'مقایسه عملکرد، افت سرمایه و دیاگرام لغزش اجرای V32.0',
     icon: BarChart3,
   },
   {
     id: 'scenarios',
-    label: 'مقایسه سناریوهای V31',
-    descFa: 'ماتریس V31، استرس ۳٪ و ۵٪، بدون اهرمی و آزمون کور ۱۴۰۴–۱۴۰۵',
+    label: 'مقایسه سناریوهای V32.0',
+    descFa: 'ماتریس V32.0، استرس ۳٪ و ۵٪، اهرمی و آزمون کور ۱۴۰۴–۱۴۰۵',
     icon: Layers,
   },
   {
@@ -168,7 +155,7 @@ const QUANT_LAB_NAV_ITEMS: {
   },
 ];
 
-const QUANT_LAB_IDS = new Set<TabId>(['reports', 'scenarios', 'data', 'colab']);
+const QUANT_LAB_IDS = new Set<TabId>(['four_pillars', 'reports', 'scenarios', 'data', 'colab']);
 
 const INITIAL_BACKTEST_FLAGS: FeatureFlags = {
   ...DEFAULT_FEATURE_FLAGS,
@@ -199,7 +186,7 @@ const LEGACY_PRACTICE_VAULT_STORAGE_KEY = 'banker_online_v27_practice_vault';
 const PRACTICE_MODE_STORAGE_KEY = 'banker_online_v28_practice_mode';
 const LEGACY_PRACTICE_MODE_STORAGE_KEY = 'banker_online_v27_practice_mode';
 const ACTIVE_STRATEGY_STORAGE_KEY = 'banker_online_v31_active_strategy';
-const V31_CHECKBOXES_STORAGE_KEY = 'banker_online_v31_checkboxes';
+const V31_CHECKBOXES_STORAGE_KEY = 'banker_online_v32_checkboxes';
 const LEVERAGED_NAVS_STORAGE_KEY = 'banker_online_v28_leveraged_navs';
 
 interface VaultHistoryState {
@@ -397,15 +384,28 @@ export default function BankerWorkspace() {
     activeTab,
   ]);
 
+  const reportsLoopholeDiagnostics = useMemo(() => {
+    if (activeTab !== 'reports') return null;
+    return buildQuantLoopholeDiagnostics(marketCtx);
+  }, [marketCtx, activeTab]);
+
   const strategyDiagnosticsPayload = useMemo(() => {
     if (activeTab !== 'reports') return null;
     return buildStrategyDiagnosticsPayload(
       backtestResult,
       scenarioRows,
       activeStrategyId,
-      selectedRiskScenarioId
+      selectedRiskScenarioId,
+      reportsLoopholeDiagnostics ?? undefined
     );
-  }, [backtestResult, scenarioRows, activeStrategyId, selectedRiskScenarioId, activeTab]);
+  }, [
+    backtestResult,
+    scenarioRows,
+    activeStrategyId,
+    selectedRiskScenarioId,
+    activeTab,
+    reportsLoopholeDiagnostics,
+  ]);
 
   // Live PMS Vaults persisted strictly in isolated keys (vault_main_v28.json & vault_practice_v28.json)
   const [practiceMode, setPracticeMode] = useState<boolean>(false);
@@ -989,7 +989,7 @@ export default function BankerWorkspace() {
                 className="flex items-center gap-2 text-right focus:outline-none group"
               >
                 <span className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap group-hover:text-teal-800 transition-colors">
-                  بنکدار آنلاین V31
+                  بنکدار آنلاین V32.0
                 </span>
               </button>
             </div>
@@ -1225,7 +1225,7 @@ export default function BankerWorkspace() {
               className="bg-white border border-slate-200/80 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
             >
               <div className="flex flex-wrap items-center gap-3">
-                <span className="font-bold text-teal-900">موتور فعال: بنکدار آنلاین V31</span>
+                <span className="font-bold text-teal-900">موتور فعال: بنکدار آنلاین V32.0</span>
                 <span className="text-slate-300">|</span>
                 <span className="text-slate-600">
                   تیک‌های فعال V31:{' '}
@@ -1270,7 +1270,7 @@ export default function BankerWorkspace() {
 
           {/* PRIMARY LANDING TAB: BANKER ONLINE V31 COMMAND CENTER */}
           {activeTab === 'v31' && (
-            <WidgetErrorBoundary titleFa="مرکز فرمان بنکدار آنلاین V31">
+            <WidgetErrorBoundary titleFa="مرکز فرمان بنکدار آنلاین V32.0">
               <V31CommandCenter
                 ctx={marketCtx}
                 vault={activeVault}
@@ -1376,12 +1376,19 @@ export default function BankerWorkspace() {
           )}
 
           {/* QUANT LAB TABS */}
+          {activeTab === 'four_pillars' && (
+            <WidgetErrorBoundary titleFa="موتور ۴ رکن علم جدید محاسبات بورس ایران">
+              <FourPillarQuantLabPanel liveQuotes={tsetmcFeed.quotes} />
+            </WidgetErrorBoundary>
+          )}
+
           {activeTab === 'reports' && (
             <div className="space-y-5">
               <WidgetErrorBoundary titleFa="گزارش‌های بک‌تست و آزمون آماری">
                 <BacktestReportsView
                   result={backtestResult}
                   flags={flags}
+                  quantLoopholeDiagnostics={reportsLoopholeDiagnostics}
                   onGoToDataTab={() => navigateToTab('data')}
                 />
               </WidgetErrorBoundary>
