@@ -15,10 +15,14 @@ import {
 import {
   buildLocalFallbackTickerQuotes,
   DEFAULT_TSETMC_WATCHLIST,
+  isLiveOrFreshQuote,
   TsetmcFeedStatus,
+  TsetmcGroundingSource,
   TsetmcTickerFeedResponse,
   TsetmcTickerQuote,
 } from './tsetmcService';
+
+const LAST_LIVE_QUOTES_STORAGE_KEY = 'banker_tsetmc_last_live_quotes_v2';
 
 export interface UseTsetmcTickerFeedOptions {
   marketCtx?: PrecomputedMarket;
@@ -45,6 +49,8 @@ export interface UseTsetmcTickerFeedResult {
   isPaused: boolean;
   consecutiveFailures: number;
   notification: TsetmcSyncNotification | null;
+  groundingSources?: TsetmcGroundingSource[];
+  fallbackTier?: TsetmcTickerFeedResponse['fallbackTier'];
   refreshNow: () => void;
   setPollIntervalMs: (nextMs: number) => void;
   togglePause: () => void;
@@ -78,7 +84,10 @@ export function useTsetmcTickerFeed({
   const notifCounterRef = useRef<number>(1);
   const consecutiveFailuresRef = useRef<number>(0);
 
-  // Hydrate persisted background sync preferences from localStorage (SSR-safe, non-cascading)
+  const [cachedLiveQuotes, setCachedLiveQuotes] = useState<TsetmcTickerQuote[]>([]);
+  const [cachedLiveFetchedAt, setCachedLiveFetchedAt] = useState<string | null>(null);
+
+  // Hydrate persisted background sync preferences + last verified live board snapshot from localStorage
   useEffect(() => {
     let active = true;
     Promise.resolve().then(() => {
@@ -92,6 +101,28 @@ export function useTsetmcTickerFeed({
         }
       } catch {
         // Ignore storage read errors
+      }
+      try {
+        const rawSnap = window.localStorage.getItem(LAST_LIVE_QUOTES_STORAGE_KEY);
+        if (rawSnap) {
+          const parsedSnap = JSON.parse(rawSnap) as {
+            fetchedAt?: string;
+            quotes?: TsetmcTickerQuote[];
+          };
+          if (Array.isArray(parsedSnap?.quotes) && parsedSnap.quotes.length > 0) {
+            const safeCached = parsedSnap.quotes
+              .filter((q) => q && q.symbol && q.lastPriceToman > 0)
+              .map((q) => ({ ...q, source: 'CACHED_LIVE_SNAPSHOT' as const }));
+            if (safeCached.length > 0) {
+              setCachedLiveQuotes(safeCached);
+              if (parsedSnap.fetchedAt) {
+                setCachedLiveFetchedAt(parsedSnap.fetchedAt);
+              }
+            }
+          }
+        }
+      } catch {
+        // Ignore cached live quote read errors
       }
     });
     return () => {
@@ -170,7 +201,7 @@ export function useTsetmcTickerFeed({
         setFeed(data);
         setLastAttemptIso(nowIso);
 
-        const liveCount = (data.quotes ?? []).filter((q) => q.source === 'TSETMC_LIVE').length;
+        const liveCount = (data.quotes ?? []).filter((q) => isLiveOrFreshQuote(q)).length;
         const hasUpstreamError = data.status === 'UNREACHABLE' || liveCount === 0;
 
         if (!hasUpstreamError) {
@@ -178,6 +209,20 @@ export function useTsetmcTickerFeed({
           setLastSuccessfulSyncIso(nowIso);
           consecutiveFailuresRef.current = 0;
           setConsecutiveFailures(0);
+
+          const freshQuotes = (data.quotes ?? []).filter((q) => isLiveOrFreshQuote(q));
+          if (freshQuotes.length > 0) {
+            setCachedLiveQuotes(freshQuotes);
+            setCachedLiveFetchedAt(nowIso);
+            try {
+              window.localStorage.setItem(
+                LAST_LIVE_QUOTES_STORAGE_KEY,
+                JSON.stringify({ fetchedAt: nowIso, quotes: freshQuotes })
+              );
+            } catch {
+              // Ignore quota errors
+            }
+          }
 
           const nextNotif = evaluateSyncNotification({
             prevHadError: prevErrorStateRef.current.hadError,
@@ -312,18 +357,36 @@ export function useTsetmcTickerFeed({
 
   const mergedResult = useMemo(() => {
     const liveQuotes = feed?.quotes ?? [];
-    const liveCount = liveQuotes.filter((q) => q.source === 'TSETMC_LIVE').length;
+    const liveCount = liveQuotes.filter((q) => isLiveOrFreshQuote(q)).length;
     if (liveQuotes.length > 0) {
       const liveSet = new Set(liveQuotes.map((q) => q.symbol));
-      const supplemental = localFallbackQuotes.filter((q) => !liveSet.has(q.symbol));
-      const quotes = [...liveQuotes, ...supplemental];
+      const cachedSupplement = cachedLiveQuotes.filter((q) => !liveSet.has(q.symbol));
+      const combinedSet = new Set([
+        ...liveQuotes.map((q) => q.symbol),
+        ...cachedSupplement.map((q) => q.symbol),
+      ]);
+      const supplemental = localFallbackQuotes.filter((q) => !combinedSet.has(q.symbol));
+      const quotes = [...liveQuotes, ...cachedSupplement, ...supplemental];
       return {
         quotes,
-        liveQuoteCount: liveCount,
+        liveQuoteCount: liveCount + cachedSupplement.length,
         usingLocalFallback: false,
         upstreamStatus: feed?.status ?? ('LIVE' as TsetmcFeedStatus),
-        sourceLabelFa: feed?.sourceLabelFa ?? 'دیتای زنده TSETMC',
+        sourceLabelFa: feed?.sourceLabelFa ?? 'تابلوی زنده TSETMC',
         errorMessageFa: feed?.errorMessageFa ?? clientFetchError,
+      };
+    }
+
+    if (cachedLiveQuotes.length > 0) {
+      const cachedSet = new Set(cachedLiveQuotes.map((q) => q.symbol));
+      const supplemental = localFallbackQuotes.filter((q) => !cachedSet.has(q.symbol));
+      return {
+        quotes: [...cachedLiveQuotes, ...supplemental],
+        liveQuoteCount: cachedLiveQuotes.length,
+        usingLocalFallback: false,
+        upstreamStatus: 'PARTIAL' as TsetmcFeedStatus,
+        sourceLabelFa: `آخرین تابلوی زنده کش‌شده (${cachedLiveQuotes.length} نماد)`,
+        errorMessageFa: undefined,
       };
     }
 
@@ -348,11 +411,11 @@ export function useTsetmcTickerFeed({
           : feed?.status ?? ('UNREACHABLE' as TsetmcFeedStatus),
       sourceLabelFa:
         isLoading && !feed
-          ? 'در حال دریافت مظنه TSETMC...'
+          ? 'در حال دریافت مظنه تابلوی زنده...'
           : feed?.sourceLabelFa ?? 'عدم دسترسی مستقیم به TSETMC',
       errorMessageFa: feed?.errorMessageFa ?? clientFetchError,
     };
-  }, [feed, localFallbackQuotes, clientFetchError, isLoading]);
+  }, [feed, cachedLiveQuotes, localFallbackQuotes, clientFetchError, isLoading]);
 
   const syncState = useMemo(
     () =>
@@ -389,8 +452,8 @@ export function useTsetmcTickerFeed({
     errorMessageFa: mergedResult.errorMessageFa,
     isLoading,
     isRefreshing,
-    lastUpdatedIso: feed?.fetchedAt ?? lastAttemptIso,
-    lastSuccessfulSyncIso,
+    lastUpdatedIso: feed?.fetchedAt ?? cachedLiveFetchedAt ?? lastAttemptIso,
+    lastSuccessfulSyncIso: lastSuccessfulSyncIso ?? cachedLiveFetchedAt,
     lastAttemptIso,
     nextSyncAtMs: enabled && !isPaused ? nextSyncAtMs : null,
     usingLocalFallback: mergedResult.usingLocalFallback,
@@ -400,6 +463,8 @@ export function useTsetmcTickerFeed({
     isPaused,
     consecutiveFailures,
     notification,
+    groundingSources: feed?.groundingSources,
+    fallbackTier: feed?.fallbackTier,
     refreshNow,
     setPollIntervalMs,
     togglePause,

@@ -11,6 +11,8 @@ import {
   interpretTsetmcInstrumentState,
   LEVERAGED_BUBBLE_HARD_GUARD_PCT,
 } from './iranMarketIntel';
+import { parsePriceCsv, sanitizeSplitAndDps } from './csvParser';
+import { evaluateExecutionPlan } from './executionTimingAdvisor';
 import { isoDateToJalali } from './jalali';
 import {
   DEFAULT_FEATURE_FLAGS,
@@ -586,4 +588,47 @@ test('V28.2 80/20 Barbell, causal Low-Bubble Gold ETF routing, and Gold-Adjusted
     'Leveraged BUY reason must report Gold-adjusted drawdown'
   );
 });
+
+test('BUGFIX REGRESSION: sanitizeSplitAndDps keeps historical bar.nav aligned across 1:2 unadjusted splits & DPS adjustments', () => {
+  const splitCsv = [
+    'J-Date,Date,Open,High,Low,Close,Final,Adj Final,Volume,Value,NAV',
+    // Pre-split: +1.01% real NAV bubble (10000 vs 9900)
+    '1402-05-01,2023-07-23,10000,10100,9900,10000,10000,10000,1000000,10000000000,9900',
+    '1402-05-02,2023-07-24,10200,10300,10100,10200,10200,10200,1000000,10200000000,10098',
+    // Post-1:2 unadjusted split: Final & NAV both halve; true bubble remains +1.01% (5100 vs 5049)
+    '1402-05-03,2023-07-25,5100,5150,5050,5100,5100,5100,2000000,10200000000,5049',
+    '1402-05-04,2023-07-26,5200,5250,5150,5200,5200,5200,2000000,10400000000,5148',
+  ].join('\n');
+
+  const bars = sanitizeSplitAndDps(parsePriceCsv(splitCsv), []);
+  assert.equal(bars.length, 4);
+  for (const b of bars) {
+    assert.ok(b.nav && b.nav > 0);
+    const bubblePct = ((b.adjFinal - b.nav) / b.nav) * 100;
+    assert.ok(
+      Math.abs(bubblePct - 1.01) < 0.05,
+      `Split-adjusted NAV bubble on ${b.date} must stay ~+1.01%, got ${bubblePct.toFixed(2)}% (adjFinal=${b.adjFinal}, nav=${b.nav})`
+    );
+  }
+});
+
+test('BUGFIX REGRESSION: evaluateExecutionPlan rejects corrupted >65% TSETMC navRial outliers', () => {
+  const analysis = evaluateExecutionPlan({
+    symbol: 'عیار',
+    side: 'BUY',
+    totalTargetShares: 1000,
+    alreadyExecutedShares: 0,
+    liveSnapshot: {
+      symbol: 'عیار',
+      nameFa: 'طلای عیار',
+      lastPriceRial: 700_000,
+      finalPriceRial: 700_000,
+      yesterdayPriceRial: 695_000,
+      // 10x corrupted Toman/Rial mismatch (+900% if unchecked!)
+      navRial: 70_000,
+    },
+  });
+  assert.equal(analysis.navBubblePct, null, 'Corrupted >65% navRial outlier must be rejected as null');
+});
+
 

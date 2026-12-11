@@ -6,7 +6,7 @@ import {
   QueueLockStatus,
 } from './iranMarketIntel';
 import { isoDateToJalali } from './jalali';
-import { rialToToman } from './persianFormat';
+import { getTrueBoardBarOhlcToman, rialToToman } from './persianFormat';
 import { resolveAssetSpec } from './registry';
 import { AssetCategory } from './types';
 
@@ -23,7 +23,29 @@ export const DEFAULT_TSETMC_WATCHLIST = [
   'استیل',
 ] as const;
 
-export type TsetmcQuoteSource = 'TSETMC_LIVE' | 'LOCAL_MARKET_FILE';
+export type TsetmcQuoteSource =
+  | 'TSETMC_LIVE'
+  | 'TSETMC_SCRAPE'
+  | 'GOOGLE_SEARCH_LIVE'
+  | 'CACHED_LIVE_SNAPSHOT'
+  | 'LOCAL_MARKET_FILE';
+
+export function isLiveOrFreshQuote(
+  q: Pick<TsetmcTickerQuote, 'source'> | null | undefined
+): boolean {
+  if (!q) return false;
+  return (
+    q.source === 'TSETMC_LIVE' ||
+    q.source === 'TSETMC_SCRAPE' ||
+    q.source === 'GOOGLE_SEARCH_LIVE' ||
+    q.source === 'CACHED_LIVE_SNAPSHOT'
+  );
+}
+
+export interface TsetmcGroundingSource {
+  title: string;
+  url: string;
+}
 
 export type TsetmcFeedStatus =
   | 'LIVE'
@@ -69,6 +91,13 @@ export interface TsetmcTickerFeedResponse {
   fetchedAt: string;
   cacheHit: boolean;
   upstreamBase: string;
+  groundingSources?: TsetmcGroundingSource[];
+  fallbackTier?:
+    | 'TSETMC_DIRECT'
+    | 'TSETMC_SCRAPE'
+    | 'GOOGLE_SEARCH'
+    | 'CACHED_SNAPSHOT'
+    | 'NONE';
 }
 
 interface RawSearchItem {
@@ -95,6 +124,10 @@ interface RawClosingPriceInfo {
   zTotTran?: number;
   hEven?: number | string;
   dEven?: number | string;
+  instrumentState?: {
+    cEtaval?: string;
+    cEtavalTitle?: string;
+  };
 }
 
 interface RawClosingPricePayload {
@@ -201,6 +234,8 @@ interface RawClientTypeHistoryPayload {
 
 interface RawInstrumentInfoPayload {
   instrumentInfo?: {
+    lVal18AFC?: string;
+    lVal30?: string;
     baseVol?: number;
     underSupervision?: number;
     qTotTran5JAvg?: number;
@@ -465,9 +500,11 @@ export function buildLocalFallbackTickerQuotes(
     if (!bars || bars.length === 0) continue;
     const latest = bars[bars.length - 1];
     const prev = bars.length > 1 ? bars[bars.length - 2] : latest;
-    const lastPriceToman = Math.round(latest.close || latest.final);
-    const finalPriceToman = Math.round(latest.final || latest.close);
-    const yesterdayToman = Math.round(prev.final || prev.close || lastPriceToman);
+    const latestOhlc = getTrueBoardBarOhlcToman(latest);
+    const prevOhlc = getTrueBoardBarOhlcToman(prev);
+    const lastPriceToman = Math.round(latestOhlc.close || latestOhlc.final);
+    const finalPriceToman = Math.round(latestOhlc.final || latestOhlc.close);
+    const yesterdayToman = Math.round(prevOhlc.final || prevOhlc.close || lastPriceToman);
     const lastPriceRial = lastPriceToman * 10;
     const finalPriceRial = finalPriceToman * 10;
     const yesterdayPriceRial = yesterdayToman * 10;
@@ -483,7 +520,7 @@ export function buildLocalFallbackTickerQuotes(
       lastPriceToman,
       finalPriceToman,
       changePct: computeTickerChangePct(lastPriceToman, yesterdayToman),
-      volume: Math.round(latest.volume || 0),
+      volume: Math.round((latest.volume || 0) * latestOhlc.scaleFactor),
       valueRial: Math.round((latest.value || 0) * 10),
       hEvenStr: latest.jDate || latest.date,
       dEvenStr: latest.date,
@@ -504,9 +541,12 @@ export interface FetchTsetmcQuotesOptions {
   forceRefresh?: boolean;
   fetchFn?: FetchLike;
   now?: () => Date;
+  seededInsCodes?: Record<string, { insCode: string; nameFa: string }>;
+  retries?: number;
+  skipAuxiliaryCalls?: boolean;
 }
 
-const DEFAULT_CACHE_TTL_MS = 15_000;
+const DEFAULT_CACHE_TTL_MS = 25_000;
 const HISTORY_CACHE_TTL_MS = 60_000;
 const UNREACHABLE_COOLDOWN_MS = 10_000;
 
@@ -674,20 +714,22 @@ export function buildLocalFallbackDailyCandles(
   const sliced = bars.slice(-sanitizeHistoryLimit(limit));
   return sliced.map((bar, idx) => {
     const prev = idx > 0 ? sliced[idx - 1] : bar;
-    const closeToman = Math.round(bar.close || bar.final);
-    const finalToman = Math.round(bar.final || bar.close);
-    const openToman = Math.round(bar.open > 0 ? bar.open : closeToman);
+    const ohlc = getTrueBoardBarOhlcToman(bar);
+    const prevOhlc = getTrueBoardBarOhlcToman(prev);
+    const closeToman = Math.round(ohlc.close || ohlc.final);
+    const finalToman = Math.round(ohlc.final || ohlc.close);
+    const openToman = Math.round(ohlc.open > 0 ? ohlc.open : closeToman);
     const highToman = Math.max(
-      Math.round(bar.high > 0 ? bar.high : closeToman),
+      Math.round(ohlc.high > 0 ? ohlc.high : closeToman),
       openToman,
       closeToman
     );
     const lowToman = Math.min(
-      Math.round(bar.low > 0 ? bar.low : closeToman),
+      Math.round(ohlc.low > 0 ? ohlc.low : closeToman),
       openToman,
       closeToman
     );
-    const yesterdayToman = Math.round(prev.final || prev.close || closeToman);
+    const yesterdayToman = Math.round(prevOhlc.final || prevOhlc.close || closeToman);
 
     return {
       date: bar.date,
@@ -698,7 +740,7 @@ export function buildLocalFallbackDailyCandles(
       closeToman,
       finalToman,
       yesterdayToman,
-      volume: Math.round(bar.volume || 0),
+      volume: Math.round((bar.volume || 0) * ohlc.scaleFactor),
       valueRial: Math.round((bar.value || 0) * 10),
       tradesCount: 0,
       changePct: idx === 0 ? 0 : computeTickerChangePct(closeToman, yesterdayToman),
@@ -732,28 +774,40 @@ async function mapWithConcurrency<T, R>(
 async function fetchJsonWithTimeout<T>(
   url: string,
   fetchFn: FetchLike,
-  timeoutMs: number
+  timeoutMs: number,
+  retries = 0
 ): Promise<T> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetchFn(url, {
-      method: 'GET',
-      signal: controller.signal,
-      headers: {
-        Accept: 'application/json, text/plain, */*',
-        'User-Agent':
-          'Mozilla/5.0 (compatible; BankerOnlineQuant/28.1; +https://cdn.tsetmc.com)',
-      },
-      cache: 'no-store',
-    });
-    if (!res.ok) {
-      throw new Error(`HTTP_${res.status}`);
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetchFn(url, {
+        method: 'GET',
+        signal: controller.signal,
+        headers: {
+          Accept: 'application/json, text/plain, */*',
+          'Accept-Language': 'fa-IR,fa;q=0.9,en-US;q=0.8,en;q=0.7',
+          Referer: 'https://tsetmc.com/',
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
+        },
+        cache: 'no-store',
+      });
+      if (!res.ok) {
+        throw new Error(`HTTP_${res.status}`);
+      }
+      return (await res.json()) as T;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < retries) {
+        await new Promise((r) => setTimeout(r, 180 + Math.floor(Math.random() * 140)));
+      }
+    } finally {
+      clearTimeout(timer);
     }
-    return (await res.json()) as T;
-  } finally {
-    clearTimeout(timer);
   }
+  throw lastErr;
 }
 
 export async function fetchTsetmcQuotesFromServer(
@@ -785,9 +839,13 @@ export async function fetchTsetmcQuotesFromServer(
   let reachableCount = 0;
   let networkErrorCount = 0;
 
-  const quoteResults = await mapWithConcurrency(watchlist, 4, async (symbol) => {
+  const retries = options.retries ?? 0;
+  const skipAux = Boolean(options.skipAuxiliaryCalls);
+  const concurrency = skipAux ? 2 : 4;
+
+  const quoteResults = await mapWithConcurrency(watchlist, concurrency, async (symbol) => {
     try {
-      let resolved = insCodeCache.get(symbol);
+      let resolved = insCodeCache.get(symbol) ?? options.seededInsCodes?.[symbol];
       if (!resolved) {
         const searchUrl = `${apiBase}/api/Instrument/GetInstrumentSearch/${encodeURIComponent(
           symbol
@@ -795,7 +853,8 @@ export async function fetchTsetmcQuotesFromServer(
         const searchPayload = await fetchJsonWithTimeout<RawSearchPayload>(
           searchUrl,
           fetchFn,
-          timeoutMs
+          timeoutMs,
+          retries
         );
         const parsedSearch = parseInstrumentSearchPayload(symbol, searchPayload);
         if (parsedSearch) {
@@ -826,15 +885,22 @@ export async function fetchTsetmcQuotesFromServer(
       const instUrl = `${apiBase}/api/Instrument/GetInstrumentInfo/${resolved.insCode}`;
 
       const [closingRes, etfRes, instRes] = await Promise.allSettled([
-        fetchJsonWithTimeout<RawClosingPricePayload>(closingUrl, fetchFn, timeoutMs),
-        isFund
+        fetchJsonWithTimeout<RawClosingPricePayload>(
+          closingUrl,
+          fetchFn,
+          timeoutMs,
+          retries
+        ),
+        !skipAux && isFund
           ? fetchJsonWithTimeout<RawEtfPayload>(etfUrl, fetchFn, Math.min(2000, timeoutMs))
           : Promise.resolve(null),
-        fetchJsonWithTimeout<RawInstrumentInfoPayload>(
-          instUrl,
-          fetchFn,
-          Math.min(1800, timeoutMs)
-        ),
+        !skipAux
+          ? fetchJsonWithTimeout<RawInstrumentInfoPayload>(
+              instUrl,
+              fetchFn,
+              Math.min(1800, timeoutMs)
+            )
+          : Promise.resolve(null),
       ]);
 
       if (closingRes.status !== 'fulfilled') {
@@ -860,11 +926,21 @@ export async function fetchTsetmcQuotesFromServer(
         if (Number.isFinite(rawSub) && rawSub > 0) subNavRial = rawSub;
       }
 
-      let instrumentState: string | undefined;
+      let instrumentState: string | undefined =
+        closingPayload?.closingPriceInfo?.instrumentState?.cEtaval?.trim() || undefined;
       let staticMinRial: number | undefined;
       let staticMaxRial: number | undefined;
       if (instRes.status === 'fulfilled' && instRes.value?.instrumentInfo) {
         const ii = instRes.value.instrumentInfo;
+        // Guard against mismatched insCode returning another symbol's price (e.g. اهرم vs عیار)
+        if (typeof ii.lVal18AFC === 'string' && ii.lVal18AFC.trim()) {
+          const actualSym = normalizePersianSymbol(ii.lVal18AFC);
+          const expectedSym = normalizePersianSymbol(symbol);
+          if (actualSym && expectedSym && actualSym !== expectedSym) {
+            insCodeCache.delete(symbol);
+            return null;
+          }
+        }
         const stCode = ii.instrumentState?.cEtaval;
         if (typeof stCode === 'string' && stCode.trim()) {
           instrumentState = stCode.trim();

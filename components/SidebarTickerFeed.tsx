@@ -343,7 +343,13 @@ export default function SidebarTickerFeed({
                       <span>
                         {quote.source === 'TSETMC_LIVE'
                           ? 'بورس تهران (TSETMC)'
-                          : 'دیتای فایل واقعی بارگذاری‌شده'}
+                          : quote.source === 'TSETMC_SCRAPE'
+                            ? 'اسکرپینگ زنده TSETMC'
+                            : quote.source === 'GOOGLE_SEARCH_LIVE'
+                              ? 'جستجوی زنده گوگل (وب)'
+                              : quote.source === 'CACHED_LIVE_SNAPSHOT'
+                                ? 'آخرین تابلوی زنده کش‌شده'
+                                : 'دیتای فایل واقعی بارگذاری‌شده'}
                       </span>
                     </div>
                   </div>

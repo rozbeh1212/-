@@ -698,3 +698,100 @@ test('Bug #6 Fix: Broker share reconciliation posts balanced Double-Entry Journa
   assert.ok(shareRecEntry!.lines.some((l) => l.accountCode === '5030' && l.creditRial > 0));
 });
 
+test('Bug #7 Fix: Spent Gold Park recovers opening 1030 Gold Park capital without pushing 1030 negative', () => {
+  const ctx = makeTestContext();
+  const vault = createV281InitialVault(66_000_000_000, '2025-01-01', 10_000, false);
+  // Drain entire 30B Gold Park on an equity purchase while keeping Free Cash untouched
+  const buyAllGoldPark = recordPmsTrade(vault, {
+    symbol: 'استیل',
+    side: 'BUY',
+    shares: 9_900_000,
+    price: 5_000,
+    date: '2025-02-01',
+    jDate: '1403/11/13',
+    safeSkimEnabled: true,
+    currentBarIdx: 20,
+    allowGoldParkDraw: true,
+    goldRefPrice: 10_000,
+  });
+  assert.equal(buyAllGoldPark.error, undefined);
+  const depletedVault = {
+    ...buyAllGoldPark.vault,
+    goldParkValue: 0,
+    goldParkUnits: 0,
+  };
+  assert.ok((depletedVault.tradeHistory[0].fundingFromGoldPark ?? 0) > 0);
+
+  const journal = buildDoubleEntryJournal(depletedVault, ctx);
+  assert.equal(journal.isBalanced, true);
+  assert.equal(journal.totalDebitsRial, journal.totalCreditsRial);
+
+  const acc1030 = journal.trialBalance.find((r) => r.accountCode === '1030');
+  assert.ok(acc1030, 'Account 1030 (Gold) must exist in trial balance');
+  assert.ok(
+    acc1030!.netBalanceRial >= 0,
+    `Account 1030 must NOT go negative when opening Gold Park was spent on trades, got ${acc1030!.netBalanceRial}`
+  );
+  const openEntry = journal.entries.find((e) => e.id === 'JE-OPEN-001');
+  const open1030Debit = openEntry?.lines.find((l) => l.accountCode === '1030')?.debitRial ?? 0;
+  assert.equal(
+    open1030Debit,
+    400_000_000_000,
+    'JE-OPEN-001 must include full 40B Gold (10B Shield + 30B Park) when Gold Park funded trades'
+  );
+});
+
+test('Bug #8 Fix: computeGipsPerformanceSummary finds true earliest inception date regardless of trade/flow array order', () => {
+  const ctx = makeTestContext();
+  const baseVault = createV281InitialVault(66_000_000_000, '2025-01-01', 10_000, false);
+  // Deliberately place trades in ascending (unsorted-for-newest-first) order and set lastAccrualDate later
+  const unsortedVault = {
+    ...baseVault,
+    lastAccrualDate: '2025-02-20',
+    tradeHistory: [
+      {
+        id: 't-early',
+        date: '2025-01-02',
+        jDate: '1403/10/13',
+        symbol: 'استیل',
+        category: 'STOCK' as const,
+        side: 'BUY' as const,
+        shares: 100_000,
+        price: 1_000,
+        grossAmount: 100_000_000,
+        feeAndSlippage: 370_000,
+        netCashDelta: -100_370_000,
+        safeSkimApplied: 0,
+      },
+      {
+        id: 't-late',
+        date: '2025-02-15',
+        jDate: '1403/11/27',
+        symbol: 'استیل',
+        category: 'STOCK' as const,
+        side: 'BUY' as const,
+        shares: 100_000,
+        price: 1_100,
+        grossAmount: 110_000_000,
+        feeAndSlippage: 407_000,
+        netCashDelta: -110_407_000,
+        safeSkimApplied: 0,
+      },
+    ],
+  };
+
+  // Compare against chronological newest-first order: must give IDENTICAL CPI & Gold benchmark returns
+  const sortedVault = {
+    ...unsortedVault,
+    tradeHistory: [...unsortedVault.tradeHistory].reverse(),
+  };
+
+  const gipsUnsorted = computeGipsPerformanceSummary(unsortedVault, ctx);
+  const gipsSorted = computeGipsPerformanceSummary(sortedVault, ctx);
+
+  assert.equal(gipsUnsorted.cpiInflationPct, gipsSorted.cpiInflationPct);
+  assert.equal(gipsUnsorted.goldReturnPct, gipsSorted.goldReturnPct);
+  assert.equal(gipsUnsorted.goldAlphaPct, gipsSorted.goldAlphaPct);
+});
+
+

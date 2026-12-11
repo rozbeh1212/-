@@ -4,6 +4,8 @@ import {
   TelegramSyncError,
 } from '@/lib/quant/telegramSync';
 
+export const dynamic = 'force-dynamic';
+
 async function handleSync(body: {
   botToken?: string;
   chatId?: string;

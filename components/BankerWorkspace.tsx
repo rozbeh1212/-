@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   BarChart3,
   Briefcase,
@@ -19,6 +20,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
+import { runAcademic70BBlindBacktest } from '@/lib/quant/academicBlindBacktest';
 import {
   PrecomputedMarket,
   prepareMarketContext,
@@ -42,6 +44,8 @@ import {
   normalizeVaultState,
   recordPmsTrade,
 } from '@/lib/quant/pmsEngine';
+import { buildUnifiedLivePaperSignals } from '@/lib/quant/paperSignalTrancheEngine';
+import { evaluatePaperAccountLive } from '@/lib/quant/paperTradingEngine';
 import { runAllBacktestScenarios } from '@/lib/quant/scenarioMatrix';
 import { buildStrategyDiagnosticsPayload } from '@/lib/quant/executionDiagnostics';
 import { buildQuantLoopholeDiagnostics } from '@/lib/quant/iranQuantMath';
@@ -68,38 +72,84 @@ import {
   V31Checkboxes,
   VaultState,
 } from '@/lib/quant/types';
-import BacktestReportsView from './BacktestReportsView';
-import ColabExportView from './ColabExportView';
-import DataRegistryView from './DataRegistryView';
-import ExecutionTimingAdvisorCard, {
+import {
+  ACADEMIC_OVERLAY_STORAGE_KEY,
+  AcademicOverlayConfig,
+  combineV32WithAcademicOverlay,
+  DEFAULT_ACADEMIC_OVERLAY_CONFIG,
+  evaluateAcademicOverlayLiveSignals,
+  sanitizeAcademicOverlayConfig,
+} from '@/lib/quant/unifiedAcademicOverlay';
+import { dynamicWithRetry } from '@/lib/dynamicWithRetry';
+import type {
   AdvisorExternalOrderRequest,
   AdvisorSignalPreset,
 } from './ExecutionTimingAdvisorCard';
-import FourPillarQuantLabPanel from './FourPillarQuantLabPanel';
-import LivePmsView from './LivePmsView';
-import MarketAndChartView from './MarketAndChartView';
-import PortfolioRiskMetricsCard from './PortfolioRiskMetricsCard';
-import ScenarioComparisonView from './ScenarioComparisonView';
-import StrategyDiagnosticsPanel from './StrategyDiagnosticsPanel';
-import StrategyReturnsChart from './StrategyReturnsChart';
-import TodayCockpitView from './TodayCockpitView';
 import {
   TsetmcSyncNotificationToast,
   TsetmcSyncStatusBar,
 } from './TsetmcSyncStatusBar';
+import {
+  clearPersistedMarketArchive,
+  loadPersistedMarketArchive,
+  loadPersistedPaperWorkspace,
+  MarketArchiveMetaSnapshot,
+  savePersistedMarketArchive,
+  savePersistedPaperWorkspace,
+  subscribeArchiveSync,
+} from '@/lib/quant/indexedDbArchive';
+import {
+  ArchiveMergeSummary,
+  exportMarketArchiveJson,
+  importMarketArchiveJson,
+  mergeMarketArchiveEntries,
+  mergeRealMacroDatasets,
+} from '@/lib/quant/marketArchiveMerge';
+import {
+  createDefaultPaperWorkspace,
+  healSplitScaledPaperWorkspace,
+  normalizePaperWorkspace,
+  PaperTradingWorkspaceState,
+  reconcilePaperAccountWithMarket,
+  syncShadowBotAccount,
+} from '@/lib/quant/paperTradingEngine';
 import V31CommandCenter from './V31CommandCenter';
 import WidgetErrorBoundary from './WidgetErrorBoundary';
 import { BankerGlossaryProvider, GlossaryTriggerButton } from './BankerGlossaryProvider';
+
+const AcademicOverlayControlPanel = dynamicWithRetry(
+  () => import('./AcademicOverlayControlPanel')
+);
+const BacktestReportsView = dynamicWithRetry(() => import('./BacktestReportsView'));
+const ColabExportView = dynamicWithRetry(() => import('./ColabExportView'));
+const DataRegistryView = dynamicWithRetry(() => import('./DataRegistryView'));
+const ExecutionTimingAdvisorCard = dynamicWithRetry(
+  () => import('./ExecutionTimingAdvisorCard')
+);
+const LivePmsView = dynamicWithRetry(() => import('./LivePmsView'));
+const MarketAndChartView = dynamicWithRetry(() => import('./MarketAndChartView'));
+const PortfolioRiskMetricsCard = dynamicWithRetry(
+  () => import('./PortfolioRiskMetricsCard')
+);
+const ScenarioComparisonView = dynamicWithRetry(
+  () => import('./ScenarioComparisonView')
+);
+const StrategyDiagnosticsPanel = dynamicWithRetry(
+  () => import('./StrategyDiagnosticsPanel')
+);
+const StrategyReturnsChart = dynamicWithRetry(() => import('./StrategyReturnsChart'));
+const TodayCockpitView = dynamicWithRetry(() => import('./TodayCockpitView'));
+const PaperTradingView = dynamicWithRetry(() => import('./PaperTradingView'));
 
 export type WorkspaceUiMode = 'simple' | 'pro';
 
 type TabId =
   | 'v31'
+  | 'paper'
   | 'today'
   | 'execution'
   | 'pms'
   | 'market'
-  | 'four_pillars'
   | 'reports'
   | 'scenarios'
   | 'data'
@@ -111,6 +161,7 @@ const PRIMARY_NAV_ITEMS: {
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
   { id: 'v31', label: 'مرکز فرمان V32.0', icon: Gauge },
+  { id: 'paper', label: 'پیپر تریدینگ', icon: Activity },
   { id: 'today', label: 'سبد و فایل‌ها', icon: Compass },
   { id: 'execution', label: 'میز اجرا', icon: Sparkles },
   { id: 'pms', label: 'دفتر حساب', icon: Briefcase },
@@ -123,12 +174,6 @@ const QUANT_LAB_NAV_ITEMS: {
   descFa: string;
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
-  {
-    id: 'four_pillars',
-    label: 'موتور ۴ رکن کوانت (علم جدید)',
-    descFa: 'ریزساختار ۵ سطح و هاوکز، رژیم HMM و کالمن، NLP کدال و پورتفوی HRP/DSR',
-    icon: Sparkles,
-  },
   {
     id: 'reports',
     label: 'گزارش بکتست و نمودار V32.0',
@@ -155,7 +200,7 @@ const QUANT_LAB_NAV_ITEMS: {
   },
 ];
 
-const QUANT_LAB_IDS = new Set<TabId>(['four_pillars', 'reports', 'scenarios', 'data', 'colab']);
+const QUANT_LAB_IDS = new Set<TabId>(['reports', 'scenarios', 'data', 'colab']);
 
 const INITIAL_BACKTEST_FLAGS: FeatureFlags = {
   ...DEFAULT_FEATURE_FLAGS,
@@ -277,14 +322,56 @@ export default function BankerWorkspace() {
   const [liveRiskSettings, setLiveRiskSettings] = useState<LiveRiskControlSettings>(
     DEFAULT_LIVE_RISK_SETTINGS
   );
+  const [academicOverlayConfig, setAcademicOverlayConfig] = useState<AcademicOverlayConfig>(
+    DEFAULT_ACADEMIC_OVERLAY_CONFIG
+  );
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
   const [undoToast, setUndoToast] = useState<FloatingUndoToastState | null>(null);
+  const [archiveMeta, setArchiveMeta] = useState<MarketArchiveMetaSnapshot | null>(null);
+  const [lastMergeSummary, setLastMergeSummary] = useState<ArchiveMergeSummary | null>(null);
+  const [paperWorkspace, setPaperWorkspace] = useState<PaperTradingWorkspaceState>(() =>
+    createDefaultPaperWorkspace()
+  );
+  const paperHydratedRef = useRef(false);
+  const suppressNextPaperSaveRef = useRef(false);
+  const customEntriesRef = useRef(customEntries);
+  const realMacroRef = useRef(realMacro);
+  const quantMetadataRef = useRef(quantMetadata);
+  const usdMetadataRef = useRef(usdMetadata);
+  const loadedSourcesRef = useRef(loadedSources);
+  const goldBenchmarkModeRef = useRef(goldBenchmarkMode);
+
+  useEffect(() => {
+    customEntriesRef.current = customEntries;
+    realMacroRef.current = realMacro;
+    quantMetadataRef.current = quantMetadata;
+    usdMetadataRef.current = usdMetadata;
+    loadedSourcesRef.current = loadedSources;
+    goldBenchmarkModeRef.current = goldBenchmarkMode;
+  }, [
+    customEntries,
+    realMacro,
+    quantMetadata,
+    usdMetadata,
+    loadedSources,
+    goldBenchmarkMode,
+  ]);
 
   const handleUpdateLiveRiskSettings = useCallback((next: LiveRiskControlSettings) => {
     const clean = sanitizeLiveRiskSettings(next);
     setLiveRiskSettings(clean);
     try {
       window.localStorage.setItem(LIVE_RISK_CONTROLS_STORAGE_KEY, JSON.stringify(clean));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, []);
+
+  const handleChangeAcademicOverlayConfig = useCallback((next: AcademicOverlayConfig) => {
+    const clean = sanitizeAcademicOverlayConfig(next);
+    setAcademicOverlayConfig(clean);
+    try {
+      window.localStorage.setItem(ACADEMIC_OVERLAY_STORAGE_KEY, JSON.stringify(clean));
     } catch {
       // Ignore storage quota errors
     }
@@ -342,6 +429,11 @@ export default function BankerWorkspace() {
     });
   }, [customEntries, realMacro, goldBenchmarkMode, quantMetadata, usdMetadata]);
 
+  const marketCtxRef = useRef<PrecomputedMarket>(marketCtx);
+  useEffect(() => {
+    marketCtxRef.current = marketCtx;
+  }, [marketCtx]);
+
   // Lazy computation of V31 scenario matrix when Quant Lab reports/scenarios are open
   const needsScenarioMatrix = activeTab === 'scenarios' || activeTab === 'reports';
   const scenarioRows = useMemo(() => {
@@ -389,6 +481,27 @@ export default function BankerWorkspace() {
     return buildQuantLoopholeDiagnostics(marketCtx);
   }, [marketCtx, activeTab]);
 
+  const needsAcademicBlind =
+    activeTab === 'v31' ||
+    activeTab === 'reports' ||
+    activeTab === 'execution' ||
+    academicOverlayConfig.enabled ||
+    academicOverlayConfig.fourPillarsEnabled;
+  const academicBlindResult = useMemo(() => {
+    if (!needsAcademicBlind) return undefined;
+    return runAcademic70BBlindBacktest(marketCtx);
+  }, [marketCtx, needsAcademicBlind]);
+
+  const unifiedAcademicOverlay = useMemo(
+    () =>
+      combineV32WithAcademicOverlay(
+        backtestResult,
+        academicBlindResult,
+        academicOverlayConfig
+      ),
+    [backtestResult, academicBlindResult, academicOverlayConfig]
+  );
+
   const strategyDiagnosticsPayload = useMemo(() => {
     if (activeTab !== 'reports') return null;
     return buildStrategyDiagnosticsPayload(
@@ -420,6 +533,16 @@ export default function BankerWorkspace() {
     undoGeneration: 0,
   }));
   const storageLoadedRef = useRef(false);
+
+  const activeVault = practiceMode ? practiceHistory.present : mainHistory.present;
+  const activeVaultRef = useRef<VaultState>(activeVault);
+  const activeStrategyIdRef = useRef<LiveStrategyId>(activeStrategyId);
+  const v31CheckboxesRef = useRef<V31Checkboxes>(v31Checkboxes);
+  useEffect(() => {
+    activeVaultRef.current = activeVault;
+    activeStrategyIdRef.current = activeStrategyId;
+    v31CheckboxesRef.current = v31Checkboxes;
+  }, [activeVault, activeStrategyId, v31Checkboxes]);
 
   // Load persisted vaults & active strategy on client mount
   useEffect(() => {
@@ -493,6 +616,11 @@ export default function BankerWorkspace() {
           const parsedCtrl = JSON.parse(savedRiskCtrl) as Partial<LiveRiskControlSettings>;
           setLiveRiskSettings(sanitizeLiveRiskSettings(parsedCtrl));
         }
+        const savedOverlayRaw = window.localStorage.getItem(ACADEMIC_OVERLAY_STORAGE_KEY);
+        if (savedOverlayRaw) {
+          const parsedOverlay = JSON.parse(savedOverlayRaw) as Partial<AcademicOverlayConfig>;
+          setAcademicOverlayConfig(sanitizeAcademicOverlayConfig(parsedOverlay));
+        }
       } catch {
         // Ignore corrupt storage
       } finally {
@@ -521,6 +649,9 @@ export default function BankerWorkspace() {
           }
         } else if (e.key === PRACTICE_MODE_STORAGE_KEY) {
           setPracticeMode(e.newValue === 'true');
+        } else if (e.key === ACADEMIC_OVERLAY_STORAGE_KEY) {
+          const parsedOverlay = JSON.parse(e.newValue) as Partial<AcademicOverlayConfig>;
+          setAcademicOverlayConfig(sanitizeAcademicOverlayConfig(parsedOverlay));
         }
       } catch {
         // Ignore malformed cross-tab event
@@ -646,44 +777,171 @@ export default function BankerWorkspace() {
     }
   }, []);
 
-  // Load user-attached PRICE_استیل.csv & OWN_استیل.csv automatically
+  // Hydrate persistent IndexedDB Telegram Market Archive & Paper Trading Workspace on client mount
   useEffect(() => {
     let cancelled = false;
-    fetch('/api/attached-csv')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (cancelled || !data || !data.priceCsv) return;
-        const pRows = parsePriceCsv(data.priceCsv);
-        const oRows = data.ownCsv ? parseOwnCsv(data.ownCsv) : [];
-        const sanitized = sanitizeSplitAndDps(pRows, oRows);
-        if (sanitized.length > 0) {
-          const entry: RealUploadedSymbolEntry = {
-            bars: sanitized,
-            priceFileName: data.priceFileName ?? 'PRICE_استیل.csv',
-            ownFileName: data.ownFileName,
-          };
-          setCustomEntries((prev) => {
-            const merged = { [data.symbol]: entry, ...prev };
-            const nextCtx = prepareMarketContext(merged, realMacro);
-            setBacktestResult(runBacktest(nextCtx, flagsRef.current));
-            return merged;
+
+    async function hydrateArchiveAndPaper() {
+      let currentEntries: Record<string, RealUploadedSymbolEntry> = {};
+      let currentMacro: RealMacroDataset | undefined = undefined;
+      let currentQuantMeta: QuantPackageMetadata | undefined = undefined;
+      let currentUsdMeta: UsdMetadata | undefined = undefined;
+      let currentSources: string[] = [];
+      let currentGoldMode = 'AVERAGE';
+
+      try {
+        const persisted = await loadPersistedMarketArchive();
+        if (!cancelled && persisted && Object.keys(persisted.customEntries).length > 0) {
+          currentEntries = persisted.customEntries;
+          currentMacro = persisted.realMacro;
+          currentQuantMeta = persisted.quantMetadata;
+          currentUsdMeta = persisted.usdMetadata;
+          currentSources = persisted.loadedSources ?? [];
+          currentGoldMode = persisted.goldBenchmarkMode || 'AVERAGE';
+
+          setCustomEntries(currentEntries);
+          if (currentMacro) setRealMacro(currentMacro);
+          if (currentQuantMeta) setQuantMetadata(currentQuantMeta);
+          if (currentUsdMeta) setUsdMetadata(currentUsdMeta);
+          setGoldBenchmarkMode(currentGoldMode);
+          if (currentSources.length > 0) {
+            setLoadedSources(currentSources);
+          }
+
+          const hydratedCtx = prepareMarketContext(currentEntries, currentMacro, {
+            goldBenchmarkMode: currentGoldMode,
+            quantMetadata: currentQuantMeta,
+            usdMetadata: currentUsdMeta,
           });
+          setBacktestResult(runBacktest(hydratedCtx, flagsRef.current));
+        }
+      } catch {
+        // Ignore IndexedDB hydration errors and proceed with attached-csv
+      }
+
+      // Fetch /api/attached-csv and merge incrementally without overwriting saved Telegram archive!
+      try {
+        const res = await fetch('/api/attached-csv');
+        const data = res.ok ? await res.json() : null;
+        if (!cancelled && data && data.priceCsv) {
+          const pRows = parsePriceCsv(data.priceCsv);
+          const oRows = data.ownCsv ? parseOwnCsv(data.ownCsv) : [];
+          const sanitized = sanitizeSplitAndDps(pRows, oRows);
+          if (sanitized.length > 0) {
+            const attachedEntry: RealUploadedSymbolEntry = {
+              bars: sanitized,
+              priceFileName: data.priceFileName ?? 'PRICE_استیل.csv',
+              ownFileName: data.ownFileName,
+            };
+            const { mergedEntries, summary } = mergeMarketArchiveEntries(currentEntries, {
+              [data.symbol]: attachedEntry,
+            });
+            currentEntries = mergedEntries;
+            setLastMergeSummary(summary);
+            setCustomEntries(mergedEntries);
+
+            const attachedDesc = [
+              `فایل قیمت پیوست: ${data.priceFileName} (${pRows.length} روز — نماد ${data.symbol})`,
+              `فایل حقیقی/حقوقی پیوست: ${data.ownFileName} (${oRows.length} روز)`,
+            ];
+            const nextSources = Array.from(
+              new Set([
+                ...currentSources.filter((s) => !s.includes('در حال بارگذاری')),
+                ...attachedDesc,
+              ])
+            );
+            currentSources = nextSources;
+            setLoadedSources(nextSources);
+
+            const nextCtx = prepareMarketContext(mergedEntries, currentMacro, {
+              goldBenchmarkMode: currentGoldMode,
+              quantMetadata: currentQuantMeta,
+              usdMetadata: currentUsdMeta,
+            });
+            setBacktestResult(runBacktest(nextCtx, flagsRef.current));
+
+            const savedRes = await savePersistedMarketArchive({
+              schemaVersion: 1,
+              savedAtIso: new Date().toISOString(),
+              customEntries: mergedEntries,
+              realMacro: currentMacro,
+              quantMetadata: currentQuantMeta,
+              usdMetadata: currentUsdMeta,
+              loadedSources: nextSources,
+              goldBenchmarkMode: currentGoldMode,
+            });
+            if (!cancelled) setArchiveMeta(savedRes.meta);
+          }
+        }
+      } catch {
+        if (!cancelled && Object.keys(currentEntries).length === 0) {
           setLoadedSources([
-            `فایل قیمت پیوست: ${data.priceFileName} (${pRows.length} روز — نماد ${data.symbol})`,
-            `فایل حقیقی/حقوقی پیوست: ${data.ownFileName} (${oRows.length} روز)`,
+            'هیچ فایل واقعی در دسترس نیست — لطفاً ZIP یا CSV واقعی آپلود کنید.',
           ]);
         }
-      })
-      .catch(() => {
+      }
+
+      // Hydrate Paper Trading workspace after archive hydration
+      try {
+        const finalCtx = prepareMarketContext(currentEntries, currentMacro, {
+          goldBenchmarkMode: currentGoldMode,
+          quantMetadata: currentQuantMeta,
+          usdMetadata: currentUsdMeta,
+        });
+        const savedPaper = await loadPersistedPaperWorkspace();
         if (!cancelled) {
-          setLoadedSources(['هیچ فایل واقعی در دسترس نیست — لطفاً ZIP یا CSV واقعی آپلود کنید.']);
+          if (savedPaper) {
+            setPaperWorkspace(normalizePaperWorkspace(savedPaper, finalCtx));
+          } else {
+            setPaperWorkspace(createDefaultPaperWorkspace(finalCtx));
+          }
+          paperHydratedRef.current = true;
         }
-      });
+      } catch {
+        if (!cancelled) {
+          paperHydratedRef.current = true;
+        }
+      }
+    }
+
+    hydrateArchiveAndPaper();
+
+    const unsub = subscribeArchiveSync(async (kind) => {
+      if (kind === 'PAPER_WORKSPACE') {
+        const freshPaper = await loadPersistedPaperWorkspace();
+        if (!cancelled && freshPaper) {
+          suppressNextPaperSaveRef.current = true;
+          setPaperWorkspace(
+            normalizePaperWorkspace(freshPaper, marketCtxRef.current)
+          );
+        }
+      }
+    });
+
     return () => {
       cancelled = true;
+      unsub();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Persist Paper Trading workspace automatically on every state mutation (skipping remote BroadcastChannel echoes)
+  useEffect(() => {
+    if (!paperHydratedRef.current) return;
+    if (suppressNextPaperSaveRef.current) {
+      suppressNextPaperSaveRef.current = false;
+      return;
+    }
+    void savePersistedPaperWorkspace(paperWorkspace);
+  }, [paperWorkspace]);
+
+  // One-time idempotent repair for legacy Paper Trading positions opened on 5:1 split-scaled CSV prices (e.g. عیار / اهرم)
+  useEffect(() => {
+    if (!paperHydratedRef.current) return;
+    setPaperWorkspace((prev) => {
+      const res = healSplitScaledPaperWorkspace(prev, marketCtx, tsetmcFeed.quotes);
+      return res.healedCount > 0 ? res.workspace : prev;
+    });
+  }, [marketCtx, tsetmcFeed.quotes]);
 
   const handleRunBacktest = useCallback(() => {
     setIsRunning(true);
@@ -769,31 +1027,215 @@ export default function BankerWorkspace() {
       macro?: RealMacroDataset,
       metadata?: { quantMetadata?: QuantPackageMetadata; usdMetadata?: UsdMetadata }
     ) => {
-      const merged = { ...customEntries, ...entries };
-      const nextMacro = macro ?? realMacro;
-      const nextQuantMeta = metadata?.quantMetadata ?? quantMetadata;
-      const nextUsdMeta = metadata?.usdMetadata ?? usdMetadata;
-      setCustomEntries(merged);
-      if (macro) setRealMacro(macro);
-      if (metadata?.quantMetadata) setQuantMetadata(metadata.quantMetadata);
-      if (metadata?.usdMetadata) setUsdMetadata(metadata.usdMetadata);
-      setLoadedSources((prev) => {
-        const filteredPrev = prev.filter(
-          (item) => !item.includes('در حال بارگذاری') && !item.includes('هیچ فایل واقعی')
-        );
-        return Array.from(new Set([...filteredPrev, ...sourceDescriptions]));
-      });
-      const nextCtx = prepareMarketContext(merged, nextMacro, {
-        goldBenchmarkMode,
+      const { mergedEntries, summary } = mergeMarketArchiveEntries(
+        customEntriesRef.current,
+        entries
+      );
+      const nextMacro = mergeRealMacroDatasets(realMacroRef.current, macro);
+      const nextQuantMeta = metadata?.quantMetadata ?? quantMetadataRef.current;
+      const nextUsdMeta = metadata?.usdMetadata ?? usdMetadataRef.current;
+
+      setLastMergeSummary(summary);
+      setCustomEntries(mergedEntries);
+      if (nextMacro) setRealMacro(nextMacro);
+      if (nextQuantMeta) setQuantMetadata(nextQuantMeta);
+      if (nextUsdMeta) setUsdMetadata(nextUsdMeta);
+
+      const filteredPrev = loadedSourcesRef.current.filter(
+        (item) => !item.includes('در حال بارگذاری') && !item.includes('هیچ فایل واقعی')
+      );
+      const nextSources = Array.from(new Set([...filteredPrev, ...sourceDescriptions]));
+      setLoadedSources(nextSources);
+
+      const nextCtx = prepareMarketContext(mergedEntries, nextMacro, {
+        goldBenchmarkMode: goldBenchmarkModeRef.current,
         quantMetadata: nextQuantMeta,
         usdMetadata: nextUsdMeta,
       });
-      setBacktestResult(runBacktest(nextCtx, flags));
+      setBacktestResult(runBacktest(nextCtx, flagsRef.current));
+
+      // Save full merged archive into IndexedDB
+      void savePersistedMarketArchive({
+        schemaVersion: 1,
+        savedAtIso: new Date().toISOString(),
+        customEntries: mergedEntries,
+        realMacro: nextMacro,
+        quantMetadata: nextQuantMeta,
+        usdMetadata: nextUsdMeta,
+        loadedSources: nextSources,
+        goldBenchmarkMode: goldBenchmarkModeRef.current,
+      }).then((saved) => setArchiveMeta(saved.meta));
+
+      // Automatically reconcile Paper Trading accounts chronologically across any new dates
+      // and causally queue next-day V32.0 orders for Shadow Bot accounts!
+      setPaperWorkspace((prevWs) => {
+        const nextAccounts = prevWs.accounts.map((acc) => {
+          const rec = reconcilePaperAccountWithMarket(acc, nextCtx);
+          let nextAcc = rec.account;
+          if (nextAcc.mode === 'BOT_SHADOW' && nextAcc.autoSyncBotSignals !== false) {
+            const shadowPositions: VaultState['positions'] = {};
+            for (const p of Object.values(nextAcc.positions)) {
+              shadowPositions[p.symbol] = {
+                symbol: p.symbol,
+                category: p.category,
+                industry: p.industry,
+                shares: p.shares,
+                avgCost: p.avgCostToman,
+                tranchesBought: p.lots?.length || 1,
+                nextTrancheDueIdx: 0,
+                lastTradeDate: p.lastTradeDate,
+                entryDate: p.entryDate,
+                entryIdx: 0,
+                peakPrice: p.peakPriceToman,
+                partialExited: false,
+                pendingSplitsRemaining: 0,
+              };
+            }
+            const shadowVault: VaultState = {
+              ...activeVaultRef.current,
+              initialCapital: nextAcc.initialCapitalToman,
+              freeCash: nextAcc.freeCashToman,
+              lockedTrancheReserve: 0,
+              safeSkimVault: nextAcc.safeSkimVaultToman,
+              goldShieldValue: 0,
+              goldShieldUnits: 0,
+              goldParkValue: 0,
+              goldParkUnits: 0,
+              positions: shadowPositions,
+              pendingSettlements: nextAcc.pendingSettlements,
+            };
+            const evalRes = evaluateLiveStrategySignals(
+              nextCtx,
+              shadowVault,
+              activeStrategyIdRef.current,
+              v31CheckboxesRef.current
+            );
+            const botSignals = evalRes.signals
+              .filter((s) => s.actionable && (s.side === 'BUY' || s.side === 'SELL'))
+              .map((s) => ({
+                id: s.id,
+                symbol: s.symbol,
+                side: s.side as 'BUY' | 'SELL',
+                suggestedShares: s.suggestedShares,
+                labelFa: `${s.symbol} — ${s.signalLabelFa}`,
+                reasonFa: s.reason,
+              }));
+            nextAcc = syncShadowBotAccount(nextAcc, nextCtx, botSignals).account;
+          }
+          return nextAcc;
+        });
+        return {
+          ...prevWs,
+          accounts: nextAccounts,
+        };
+      });
     },
-    [customEntries, realMacro, flags, goldBenchmarkMode, quantMetadata, usdMetadata]
+    []
   );
 
-  const activeVault = practiceMode ? practiceHistory.present : mainHistory.present;
+  const handleExportMarketArchive = useCallback(() => {
+    const json = exportMarketArchiveJson({
+      schemaVersion: 1,
+      savedAtIso: new Date().toISOString(),
+      customEntries,
+      realMacro,
+      quantMetadata,
+      usdMetadata,
+      loadedSources,
+      goldBenchmarkMode,
+    });
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `banker_market_archive_${archiveMeta?.latestDate || 'backup'}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }, [
+    customEntries,
+    realMacro,
+    quantMetadata,
+    usdMetadata,
+    loadedSources,
+    goldBenchmarkMode,
+    archiveMeta,
+  ]);
+
+  const handleImportMarketArchive = useCallback(
+    (rawJson: string): { ok: boolean; msg: string } => {
+      const res = importMarketArchiveJson(rawJson);
+      if (res.error || !res.payload) {
+        return { ok: false, msg: res.error ?? 'فایل آرشیو نامعتبر بود.' };
+      }
+      handleApplyCustomData(
+        res.payload.customEntries,
+        res.payload.loadedSources,
+        res.payload.realMacro,
+        {
+          quantMetadata: res.payload.quantMetadata,
+          usdMetadata: res.payload.usdMetadata,
+        }
+      );
+      return {
+        ok: true,
+        msg: `آرشیو دیتای بازار با ${Object.keys(res.payload.customEntries).length} نماد با موفقیت بازیابی و ذخیره شد.`,
+      };
+    },
+    [handleApplyCustomData]
+  );
+
+  const handleClearMarketArchive = useCallback(() => {
+    void clearPersistedMarketArchive().then(() => {
+      setArchiveMeta(null);
+      setLastMergeSummary(null);
+    });
+  }, []);
+
+  const handleChangePaperWorkspace = useCallback(
+    (next: PaperTradingWorkspaceState, pushUndoForAccountId?: string) => {
+      paperHydratedRef.current = true;
+      setPaperWorkspace((prev) => {
+        if (!pushUndoForAccountId) return next;
+        const prevAcc = prev.accounts.find((a) => a.id === pushUndoForAccountId);
+        if (!prevAcc) return next;
+        const prevStack = prev.undoStackByAccount[pushUndoForAccountId] ?? [];
+        return {
+          ...next,
+          undoStackByAccount: {
+            ...next.undoStackByAccount,
+            [pushUndoForAccountId]: [prevAcc, ...prevStack].slice(0, 10),
+          },
+        };
+      });
+    },
+    []
+  );
+
+  const handleUndoPaperAccount = useCallback((accountId: string): boolean => {
+    let undone = false;
+    setPaperWorkspace((prev) => {
+      const stack = prev.undoStackByAccount[accountId] ?? [];
+      if (stack.length === 0) return prev;
+      undone = true;
+      const [latestSnapshot, ...rest] = stack;
+      return {
+        ...prev,
+        accounts: prev.accounts.map((a) => (a.id === accountId ? latestSnapshot : a)),
+        undoStackByAccount: {
+          ...prev.undoStackByAccount,
+          [accountId]: rest,
+        },
+      };
+    });
+    return undone;
+  }, []);
+
+  const canUndoPaperAccount = useCallback(
+    (accountId: string): boolean =>
+      (paperWorkspace.undoStackByAccount[accountId]?.length ?? 0) > 0,
+    [paperWorkspace.undoStackByAccount]
+  );
+
   const canUndoActive = practiceMode
     ? practiceHistory.past.length > 0
     : mainHistory.past.length > 0;
@@ -813,9 +1255,21 @@ export default function BankerWorkspace() {
     );
   }, [marketCtx, activeVault, activeStrategyId, v31Checkboxes]);
 
-  const actionableSignalPresets: AdvisorSignalPreset[] = useMemo(
+  const academicLiveSignals = useMemo(
     () =>
-      actionableLiveSignals.map((s) => ({
+      evaluateAcademicOverlayLiveSignals(
+        marketCtx,
+        activeVault,
+        tsetmcFeed.quotes,
+        academicOverlayConfig,
+        academicBlindResult
+      ),
+    [marketCtx, activeVault, tsetmcFeed.quotes, academicOverlayConfig, academicBlindResult]
+  );
+
+  const actionableSignalPresets: AdvisorSignalPreset[] = useMemo(
+    () => [
+      ...actionableLiveSignals.map((s) => ({
         id: s.id,
         symbol: s.symbol,
         side: s.side,
@@ -823,7 +1277,57 @@ export default function BankerWorkspace() {
         labelFa: `${s.symbol} — ${s.signalLabelFa}`,
         reasonFa: s.reason,
       })),
-    [actionableLiveSignals]
+      ...academicLiveSignals.advisorPresets,
+    ],
+    [actionableLiveSignals, academicLiveSignals.advisorPresets]
+  );
+
+  const activePaperAccount = useMemo(
+    () =>
+      paperWorkspace.accounts.find((a) => a.id === paperWorkspace.activeAccountId) ??
+      paperWorkspace.accounts[0],
+    [paperWorkspace.accounts, paperWorkspace.activeAccountId]
+  );
+
+  const activePaperVal = useMemo(
+    () =>
+      evaluatePaperAccountLive(
+        activePaperAccount,
+        marketCtx,
+        undefined,
+        tsetmcFeed.quotes
+      ),
+    [activePaperAccount, marketCtx, tsetmcFeed.quotes]
+  );
+
+  const unifiedPaperSignals = useMemo(
+    () =>
+      buildUnifiedLivePaperSignals({
+        ctx: marketCtx,
+        vault: activeVault,
+        v31Checkboxes,
+        liveQuotes: tsetmcFeed.quotes,
+        academicOverlayConfig,
+        academicLiveSignals,
+        unifiedAcademicOverlay,
+        paperPositions: activePaperAccount.positions,
+        paperEquityToman: activePaperVal.totalEquityToman,
+        paperSpendableCashToman: activePaperVal.spendableFreeCashToman,
+        extraLegacySignals: actionableSignalPresets,
+      }),
+    [
+      marketCtx,
+      activeVault,
+      v31Checkboxes,
+      tsetmcFeed.quotes,
+      academicOverlayConfig,
+      academicLiveSignals,
+      unifiedAcademicOverlay,
+      activePaperAccount.positions,
+      activePaperVal.totalEquityToman,
+      activePaperVal.spendableFreeCashToman,
+      actionableSignalPresets,
+    ]
   );
 
   const navigateToTab = useCallback((tab: TabId) => {
@@ -997,7 +1501,7 @@ export default function BankerWorkspace() {
             {/* Zone 2: Clean Single-Line Navigation */}
             <nav
               aria-label="ناوبری اصلی"
-              className="hidden md:flex items-center gap-1"
+              className="hidden md:flex items-center gap-0.5 lg:gap-1"
             >
               {PRIMARY_NAV_ITEMS.map((item) => {
                 const active = activeTab === item.id;
@@ -1010,7 +1514,7 @@ export default function BankerWorkspace() {
                     data-testid={`nav-tab-${item.id}`}
                     aria-current={active ? 'page' : undefined}
                     onClick={() => navigateToTab(item.id)}
-                    className={`relative h-14 px-3.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                    className={`relative h-14 px-2 lg:px-3 text-xs lg:text-sm font-medium transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
                       active
                         ? 'text-teal-800 font-semibold'
                         : 'text-slate-600 hover:text-slate-900'
@@ -1026,7 +1530,7 @@ export default function BankerWorkspace() {
                       </span>
                     )}
                     {active && (
-                      <span className="absolute bottom-0 inset-x-3 h-0.5 bg-teal-700 rounded-t-full" />
+                      <span className="absolute bottom-0 inset-x-2 h-0.5 bg-teal-700 rounded-t-full" />
                     )}
                   </button>
                 );
@@ -1040,7 +1544,7 @@ export default function BankerWorkspace() {
                   aria-expanded={quantMenuOpen}
                   aria-haspopup="menu"
                   onClick={() => setQuantMenuOpen((v) => !v)}
-                  className={`relative h-14 px-3 text-sm font-medium transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 ${
+                  className={`relative h-14 px-2 lg:px-3 text-xs lg:text-sm font-medium transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 ${
                     isQuantLabActive
                       ? 'text-teal-800 font-semibold'
                       : 'text-slate-500 hover:text-slate-900'
@@ -1212,6 +1716,8 @@ export default function BankerWorkspace() {
             pollIntervalMs={tsetmcFeed.pollIntervalMs}
             isPaused={tsetmcFeed.isPaused}
             isRefreshing={tsetmcFeed.isRefreshing}
+            sourceLabelFa={tsetmcFeed.sourceLabelFa}
+            groundingSources={tsetmcFeed.groundingSources}
             errorMessageFa={tsetmcFeed.errorMessageFa}
             onRefreshNow={tsetmcFeed.refreshNow}
             onChangePollInterval={tsetmcFeed.setPollIntervalMs}
@@ -1286,6 +1792,33 @@ export default function BankerWorkspace() {
                 onNotifyAction={showFloatingUndoToast}
                 onGoToDataTab={() => navigateToTab('data')}
                 onGoToScenariosTab={() => navigateToTab('scenarios')}
+                onSendToExecutionAdvisor={handleSendToExecutionAdvisor}
+                academicOverlayConfig={academicOverlayConfig}
+                onChangeAcademicOverlayConfig={handleChangeAcademicOverlayConfig}
+                unifiedAcademicOverlay={unifiedAcademicOverlay}
+                academicLiveSignals={academicLiveSignals}
+              />
+            </WidgetErrorBoundary>
+          )}
+
+          {/* DEDICATED COMPLETE PAPER TRADING WORKSPACE */}
+          {activeTab === 'paper' && (
+            <WidgetErrorBoundary titleFa="سیستم کامل پیپر تریدینگ و بایگانی">
+              <PaperTradingView
+                ctx={marketCtx}
+                workspace={paperWorkspace}
+                onChangeWorkspace={handleChangePaperWorkspace}
+                onUndoAccount={handleUndoPaperAccount}
+                canUndoAccount={canUndoPaperAccount}
+                signalPresets={actionableSignalPresets}
+                unifiedSignals={unifiedPaperSignals}
+                liveQuotes={tsetmcFeed.quotes}
+                liveFeedLabelFa={tsetmcFeed.sourceLabelFa}
+                liveFeedSyncing={tsetmcFeed.isRefreshing}
+                onRefreshLiveFeed={tsetmcFeed.refreshNow}
+                archiveMeta={archiveMeta}
+                onGoToDataTab={() => navigateToTab('data')}
+                onNotifyAction={showFloatingUndoToast}
               />
             </WidgetErrorBoundary>
           )}
@@ -1319,19 +1852,31 @@ export default function BankerWorkspace() {
 
           {/* TAB 2: EXECUTION DESK (Dedicated Broker-Companion View) */}
           {activeTab === 'execution' && (
-            <WidgetErrorBoundary titleFa="میز اجرای پله‌ای و رسید کارگزاری">
-              <ExecutionTimingAdvisorCard
-                marketCtx={marketCtx}
-                vault={activeVault}
-                practiceMode={practiceMode}
-                liveQuotes={tsetmcFeed.quotes}
-                actionableSignals={actionableSignalPresets}
-                externalOrderRequest={externalAdvisorOrder}
-                onCommitExecutedTrade={handleCommitAdvisorTrade}
-                liveRiskSettings={liveRiskSettings}
-                onUpdateLiveRiskSettings={handleUpdateLiveRiskSettings}
-              />
-            </WidgetErrorBoundary>
+            <div className="space-y-5">
+              <WidgetErrorBoundary titleFa="جدول سیگنال‌های زنده (هسته اصلی، آربیتراژ و ۴ رکن)">
+                <AcademicOverlayControlPanel
+                  config={academicOverlayConfig}
+                  onChangeConfig={handleChangeAcademicOverlayConfig}
+                  overlayResult={unifiedAcademicOverlay}
+                  liveSignals={academicLiveSignals}
+                  compact
+                  onSendSignalToExecution={handleSendToExecutionAdvisor}
+                />
+              </WidgetErrorBoundary>
+              <WidgetErrorBoundary titleFa="میز اجرای پله‌ای و رسید کارگزاری">
+                <ExecutionTimingAdvisorCard
+                  marketCtx={marketCtx}
+                  vault={activeVault}
+                  practiceMode={practiceMode}
+                  liveQuotes={tsetmcFeed.quotes}
+                  actionableSignals={actionableSignalPresets}
+                  externalOrderRequest={externalAdvisorOrder}
+                  onCommitExecutedTrade={handleCommitAdvisorTrade}
+                  liveRiskSettings={liveRiskSettings}
+                  onUpdateLiveRiskSettings={handleUpdateLiveRiskSettings}
+                />
+              </WidgetErrorBoundary>
+            </div>
           )}
 
           {/* TAB 3: LIVE PMS LEDGER */}
@@ -1341,6 +1886,7 @@ export default function BankerWorkspace() {
                 ctx={marketCtx}
                 flags={flags}
                 vault={activeVault}
+                liveQuotes={tsetmcFeed.quotes}
                 onUpdateVault={
                   practiceMode ? handleUpdatePracticeVault : handleUpdateVault
                 }
@@ -1376,12 +1922,6 @@ export default function BankerWorkspace() {
           )}
 
           {/* QUANT LAB TABS */}
-          {activeTab === 'four_pillars' && (
-            <WidgetErrorBoundary titleFa="موتور ۴ رکن علم جدید محاسبات بورس ایران">
-              <FourPillarQuantLabPanel liveQuotes={tsetmcFeed.quotes} />
-            </WidgetErrorBoundary>
-          )}
-
           {activeTab === 'reports' && (
             <div className="space-y-5">
               <WidgetErrorBoundary titleFa="گزارش‌های بک‌تست و آزمون آماری">
@@ -1389,6 +1929,12 @@ export default function BankerWorkspace() {
                   result={backtestResult}
                   flags={flags}
                   quantLoopholeDiagnostics={reportsLoopholeDiagnostics}
+                  academicBlindBacktest={academicBlindResult}
+                  overlayConfig={academicOverlayConfig}
+                  onChangeOverlayConfig={handleChangeAcademicOverlayConfig}
+                  unifiedOverlay={unifiedAcademicOverlay}
+                  liveSignals={academicLiveSignals}
+                  onSendToExecutionAdvisor={handleSendToExecutionAdvisor}
                   onGoToDataTab={() => navigateToTab('data')}
                 />
               </WidgetErrorBoundary>
@@ -1453,6 +1999,11 @@ export default function BankerWorkspace() {
               onChangeGoldBenchmarkMode={handleChangeGoldBenchmarkMode}
               navInputsBySymbol={leveragedNavInputs}
               onChangeNavInput={handleChangeLeveragedNav}
+              archiveMeta={archiveMeta}
+              lastMergeSummary={lastMergeSummary}
+              onExportMarketArchive={handleExportMarketArchive}
+              onImportMarketArchive={handleImportMarketArchive}
+              onClearMarketArchive={handleClearMarketArchive}
               onApplyCustomData={handleApplyCustomData}
             />
           )}

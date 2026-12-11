@@ -1,5 +1,6 @@
 import { computeBubbleRemovedGold, computeCausalIndicators } from './indicators';
 import {
+  backfillBoardScaleMetadata,
   resolveCanonicalSymbol,
   runPreExecutionSanityGuard,
 } from './csvParser';
@@ -507,7 +508,9 @@ export function prepareMarketContext(
   const datasets: Record<string, SanitizedBar[]> = {};
   for (const [sym, entry] of Object.entries(normalizedEntries)) {
     const spec = resolveAssetSpec(sym);
-    const filtered = spec ? entry.bars.filter((b) => b.date >= spec.birthDate) : entry.bars;
+    // Reconstruct boardScaleFactor on full history before birthDate cutoff so legacy persisted IndexedDB archives are exact
+    const withBoardMeta = backfillBoardScaleMetadata(entry.bars);
+    const filtered = spec ? withBoardMeta.filter((b) => b.date >= spec.birthDate) : withBoardMeta;
     if (filtered.length > 0) {
       datasets[sym] = convertCsvBarsRialToToman(filtered);
     }

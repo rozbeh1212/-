@@ -1818,13 +1818,14 @@ export function buildQuantLoopholeDiagnostics(
     }
   }
 
-  // Gather aligned trailing 121 dates where real bars exist
+  // Gather date-aligned daily log returns (forward-filling halted/non-traded days inside active span)
   const sptSeries: SptAssetReturnSeries[] = [];
   for (const cand of sptCandidates) {
     const barMap = ctx.barsBySymbolDate[cand.symbol];
     if (!barMap || barMap.size < 25) continue;
     const rets: number[] = [];
     let prevPx: number | null = null;
+    let tradedDays = 0;
     for (const d of datesSlice) {
       const b = barMap.get(d);
       const px = b?.adjFinal ?? null;
@@ -1833,9 +1834,13 @@ export function buildQuantLoopholeDiagnostics(
           rets.push(Math.log(px / prevPx));
         }
         prevPx = px;
+        tradedDays++;
+      } else if (prevPx && prevPx > 0) {
+        // Halted or missing session after inception: preserve calendar index alignment with 0 return
+        rets.push(0);
       }
     }
-    if (rets.length >= 20) {
+    if (rets.length >= 20 && tradedDays >= 20) {
       const w =
         totalVaultVal > 0 && vaultMap.has(cand.symbol)
           ? (vaultMap.get(cand.symbol) ?? 0) / totalVaultVal
@@ -1849,11 +1854,12 @@ export function buildQuantLoopholeDiagnostics(
     }
   }
 
-  // Include Akhza synthetic risk-free cash proxy from real MacroBar akhzaAnnualRate if present
-  if (ctx.macro.length >= 25) {
+  // Include Akhza synthetic risk-free cash proxy aligned on the exact same datesSlice calendar
+  if (ctx.macro.length >= 25 && datesSlice.length >= 21) {
     const akhzaRets: number[] = [];
-    for (let i = 1; i <= Math.min(endIdx, ctx.macro.length - 1); i++) {
-      const rAnn = ctx.macro[i]?.akhzaAnnualRate ?? IRAN_VERIFIED_MARKET_CONSTANTS.defaultAkhzaAnnualRate;
+    for (let i = 1; i < datesSlice.length; i++) {
+      const m = ctx.macroByDate.get(datesSlice[i]) ?? ctx.macro[i];
+      const rAnn = m?.akhzaAnnualRate ?? IRAN_VERIFIED_MARKET_CONSTANTS.defaultAkhzaAnnualRate;
       akhzaRets.push(Math.log(1 + rAnn) / 240);
     }
     if (akhzaRets.length >= 20 && sptSeries.length >= 1) {
@@ -1872,14 +1878,16 @@ export function buildQuantLoopholeDiagnostics(
   const levySeries: Record<string, number[]> = {};
   const recentDates = datesSlice.slice(Math.max(0, datesSlice.length - 65));
 
-  // Real USD_FX from MacroBar
+  // Real USD_FX from MacroBar (forward-filled identically to equity series so indices stay aligned)
   const usdPath: number[] = [];
+  let lastFx = 0;
   for (const d of recentDates) {
     const m = ctx.macroByDate.get(d);
     const fx = m?.usdFreeRate && m.usdFreeRate > 0 ? m.usdFreeRate : m?.usdFxRate ?? 0;
-    if (fx > 0) usdPath.push(fx);
+    if (fx > 0) lastFx = fx;
+    if (lastFx > 0) usdPath.push(lastFx);
   }
-  if (usdPath.length >= Math.min(recentDates.length, 20)) {
+  if (usdPath.length >= 20) {
     levySeries['USD_FX'] = usdPath;
   }
 

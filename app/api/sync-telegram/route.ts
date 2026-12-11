@@ -4,6 +4,8 @@ import {
   TelegramSyncError,
 } from '@/lib/quant/telegramSync';
 
+export const dynamic = 'force-dynamic';
+
 export async function POST(req: NextRequest) {
   try {
     const body = (await req.json().catch(() => ({}))) as {

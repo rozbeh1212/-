@@ -7,6 +7,13 @@ import { getDetailedBullionStatArbReport } from '@/lib/quant/bullionStatArbRepor
 import { buildFourPillarQuantSnapshot } from '@/lib/quant/fourPillarQuantEngine';
 import type { QuantLoopholeDiagnosticsBundle } from '@/lib/quant/iranQuantMath';
 import { BacktestResult, FeatureFlags } from '@/lib/quant/types';
+import type { AcademicBlindBacktestSummary } from '@/lib/quant/academicBlindBacktest';
+import type {
+  AcademicLiveSignalsBundle,
+  AcademicOverlayConfig,
+  UnifiedAcademicOverlayResult,
+} from '@/lib/quant/unifiedAcademicOverlay';
+import AcademicOverlayControlPanel from './AcademicOverlayControlPanel';
 import DataCoverageAuditTable from './DataCoverageAuditTable';
 import DrawdownRiskAttributionD3 from './DrawdownRiskAttributionD3';
 import EquityChart from './EquityChart';
@@ -18,6 +25,17 @@ interface BacktestReportsViewProps {
   result: BacktestResult;
   flags: FeatureFlags;
   quantLoopholeDiagnostics?: QuantLoopholeDiagnosticsBundle | null;
+  academicBlindBacktest?: AcademicBlindBacktestSummary;
+  overlayConfig?: AcademicOverlayConfig;
+  onChangeOverlayConfig?: (next: AcademicOverlayConfig) => void;
+  unifiedOverlay?: UnifiedAcademicOverlayResult;
+  liveSignals?: AcademicLiveSignalsBundle;
+  onSendToExecutionAdvisor?: (req: {
+    symbol: string;
+    side: 'BUY' | 'SELL';
+    shares: number;
+    reasonFa?: string;
+  }) => void;
   onGoToDataTab?: () => void;
 }
 
@@ -37,6 +55,12 @@ export default function BacktestReportsView({
   result,
   flags,
   quantLoopholeDiagnostics,
+  academicBlindBacktest,
+  overlayConfig,
+  onChangeOverlayConfig,
+  unifiedOverlay,
+  liveSignals,
+  onSendToExecutionAdvisor,
   onGoToDataTab,
 }: BacktestReportsViewProps) {
   const [tradeFilter, setTradeFilter] = useState<'ALL' | 'BUY' | 'SELL'>('ALL');
@@ -100,6 +124,9 @@ export default function BacktestReportsView({
       bullionStatArbBacktest: getDetailedBullionStatArbReport(),
       fourPillarQuantSnapshot: buildFourPillarQuantSnapshot(),
       quantLoopholeDiagnostics: quantLoopholeDiagnostics ?? null,
+      academic70BBlindBacktest: academicBlindBacktest ?? null,
+      unifiedAcademicOverlay: unifiedOverlay ?? null,
+      academicOverlayConfig: overlayConfig ?? null,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], {
       type: 'application/json;charset=utf-8',
@@ -110,7 +137,7 @@ export default function BacktestReportsView({
     a.download = 'banker_online_full_backtest_report.json';
     a.click();
     URL.revokeObjectURL(url);
-  }, [result, quantLoopholeDiagnostics]);
+  }, [result, quantLoopholeDiagnostics, academicBlindBacktest, unifiedOverlay, overlayConfig]);
 
   if (result.blocked) {
     return (
@@ -168,6 +195,16 @@ export default function BacktestReportsView({
           overlapEndJDate={result.overlapEndJDate}
           blockReason={result.blockReason}
         />
+
+        {overlayConfig && onChangeOverlayConfig && unifiedOverlay && liveSignals && (
+          <AcademicOverlayControlPanel
+            config={overlayConfig}
+            onChangeConfig={onChangeOverlayConfig}
+            overlayResult={unifiedOverlay}
+            liveSignals={liveSignals}
+            onSendSignalToExecution={onSendToExecutionAdvisor}
+          />
+        )}
       </div>
     );
   }
@@ -215,6 +252,16 @@ export default function BacktestReportsView({
         overlapStartJDate={result.overlapStartJDate}
         overlapEndJDate={result.overlapEndJDate}
       />
+
+      {overlayConfig && onChangeOverlayConfig && unifiedOverlay && liveSignals && (
+        <AcademicOverlayControlPanel
+          config={overlayConfig}
+          onChangeConfig={onChangeOverlayConfig}
+          overlayResult={unifiedOverlay}
+          liveSignals={liveSignals}
+          onSendSignalToExecution={onSendToExecutionAdvisor}
+        />
+      )}
 
       {/* 4-Column Mandatory KPI Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -311,6 +358,119 @@ export default function BacktestReportsView({
 
       {/* Statistical Anti-Overfitting Validation (Walk-Forward IS/OOS, DSR, Block-Bootstrap Monte Carlo) */}
       <QuantValidationCard result={result} />
+
+      {/* Embedded 70B 4-Strategy Academic Blind Backtest Results */}
+      {academicBlindBacktest && academicBlindBacktest.available && (
+        <section
+          data-testid="reports-academic-70b-section"
+          className="bg-white border border-slate-200 rounded-xl overflow-hidden"
+        >
+          <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-base font-semibold text-slate-900">
+                نتیجه بک‌تست کور (۴ استراتژی آربیتراژ و حق‌تقدم با نرخ بدون ریسک ۳۴٪)
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                دوره کور از <span className="font-mono" dir="ltr">{academicBlindBacktest.blindOosStartJDate}</span> تا{' '}
+                <span className="font-mono" dir="ltr">{academicBlindBacktest.blindOosEndJDate}</span> ({academicBlindBacktest.blindOosDays} روز معاملاتی · تقسیم {100 - academicBlindBacktest.blindOosSplitRatioPct}٪ / {academicBlindBacktest.blindOosSplitRatioPct}٪)
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x sm:divide-x-reverse divide-slate-100 border-b border-slate-100">
+            <div className="p-4">
+              <div className="text-xs text-slate-500">بازده دوره کور (Blind OOS)</div>
+              <div
+                dir="ltr"
+                className={`mt-1 text-lg font-bold font-mono tabular-nums ${
+                  academicBlindBacktest.blindOosReturnPct >= 0 ? 'text-teal-800' : 'text-rose-700'
+                }`}
+              >
+                {fmtSignedPct(academicBlindBacktest.blindOosReturnPct)}
+              </div>
+              <div className="text-[11px] text-slate-500 font-mono" dir="ltr">
+                CAGR: {fmtSignedPct(academicBlindBacktest.blindOosCagrPct)}
+              </div>
+            </div>
+            <div className="p-4">
+              <div className="text-xs text-slate-500">ارزش نهایی سبد آربیتراژ</div>
+              <div dir="ltr" className="mt-1 text-lg font-bold font-mono tabular-nums text-slate-900">
+                {fmtBillions(academicBlindBacktest.finalCapitalToman)} B
+              </div>
+              <div className="text-[11px] text-slate-500 font-mono" dir="ltr">
+                Full: {fmtSignedPct(academicBlindBacktest.fullPeriodReturnPct)}
+              </div>
+            </div>
+            <div className="p-4">
+              <div className="text-xs text-slate-500">آلفای OOS نسبت به اخزا ۳۴٪</div>
+              <div dir="ltr" className="mt-1 text-lg font-bold font-mono tabular-nums text-teal-800">
+                {fmtSignedPct(academicBlindBacktest.blindOosAlphaVsRfPct)}
+              </div>
+              <div className="text-[11px] text-slate-500 font-mono" dir="ltr">
+                RF 34%: {fmtSignedPct(academicBlindBacktest.blindOosRiskFree34ReturnPct)}
+              </div>
+            </div>
+            <div className="p-4">
+              <div className="text-xs text-slate-500">Max DD (OOS) / Sharpe</div>
+              <div dir="ltr" className="mt-1 text-lg font-bold font-mono tabular-nums text-rose-700">
+                -{academicBlindBacktest.blindOosMaxDdPct.toFixed(2)}%{' '}
+                <span className="text-slate-700 text-sm">
+                  / {academicBlindBacktest.blindOosSharpeRatio.toFixed(2)}
+                </span>
+              </div>
+              <div className="text-[11px] text-slate-500 font-mono">
+                {academicBlindBacktest.blindOosTrades} معامله کور · {academicBlindBacktest.totalKillSwitchBlocks} Kill-Switch
+              </div>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-right">
+              <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+                <tr>
+                  <th className="py-2.5 px-4 font-medium">استراتژی آکادمیک</th>
+                  <th className="py-2.5 px-3 font-medium text-left">بازده کور OOS</th>
+                  <th className="py-2.5 px-3 font-medium text-left">CAGR کور</th>
+                  <th className="py-2.5 px-3 font-medium text-left">Max DD OOS</th>
+                  <th className="py-2.5 px-3 font-medium text-left">Win Rate</th>
+                  <th className="py-2.5 px-3 font-medium text-left">معاملات (کور/کل)</th>
+                  <th className="py-2.5 px-4 font-medium">Kill-Switch</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {academicBlindBacktest.strategies.map((st) => (
+                  <tr key={st.id} className="hover:bg-slate-50/70">
+                    <td className="py-2.5 px-4 font-semibold text-slate-900">{st.nameFa}</td>
+                    <td
+                      className={`py-2.5 px-3 text-left font-mono tabular-nums font-semibold ${
+                        st.blindOosReturnPct >= 0 ? 'text-teal-700' : 'text-rose-700'
+                      }`}
+                      dir="ltr"
+                    >
+                      {fmtSignedPct(st.blindOosReturnPct)}
+                    </td>
+                    <td className="py-2.5 px-3 text-left font-mono tabular-nums text-slate-800" dir="ltr">
+                      {fmtSignedPct(st.blindOosCagrPct)}
+                    </td>
+                    <td className="py-2.5 px-3 text-left font-mono tabular-nums text-rose-700" dir="ltr">
+                      -{st.blindOosMaxDdPct.toFixed(2)}%
+                    </td>
+                    <td className="py-2.5 px-3 text-left font-mono tabular-nums text-slate-700" dir="ltr">
+                      {st.totalTrades > 0 ? `${st.winRatePct.toFixed(1)}%` : '—'}
+                    </td>
+                    <td className="py-2.5 px-3 text-left font-mono tabular-nums text-slate-700" dir="ltr">
+                      {st.blindOosTrades} / {st.totalTrades}
+                    </td>
+                    <td className="py-2.5 px-4 font-mono tabular-nums text-amber-700">
+                      {st.killSwitchTriggers} بار
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
 
       {/* Equity & Gold Benchmark Chart */}
       <EquityChart

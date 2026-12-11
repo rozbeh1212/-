@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as d3 from 'd3';
 import {
   Activity,
@@ -110,12 +110,20 @@ export default function DrawdownRiskAttributionD3({
   const zoomDomain = scopedZoom && scopedZoom.sig === datasetSignature ? scopedZoom.range : null;
   const selectedEpisodeIdx = scopedEpisode.sig === datasetSignature ? scopedEpisode.idx : 0;
 
-  const setHoveredIdx = (idx: number | null) =>
-    setScopedHover(idx === null ? null : { sig: datasetSignature, idx });
-  const setZoomDomain = (range: [number, number] | null) =>
-    setScopedZoom(range === null ? null : { sig: datasetSignature, range });
-  const setSelectedEpisodeIdx = (idx: number) =>
-    setScopedEpisode({ sig: datasetSignature, idx });
+  const setHoveredIdx = useCallback(
+    (idx: number | null) =>
+      setScopedHover(idx === null ? null : { sig: datasetSignature, idx }),
+    [datasetSignature]
+  );
+  const setZoomDomain = useCallback(
+    (range: [number, number] | null) =>
+      setScopedZoom(range === null ? null : { sig: datasetSignature, range }),
+    [datasetSignature]
+  );
+  const setSelectedEpisodeIdx = useCallback(
+    (idx: number) => setScopedEpisode({ sig: datasetSignature, idx }),
+    [datasetSignature]
+  );
 
   const seriesSlice = useMemo(() => {
     if (!activeReport || !activeReport.hasData) return [];
@@ -454,7 +462,7 @@ export default function DrawdownRiskAttributionD3({
         focusGroup.style('display', 'none');
         setHoveredIdx(null);
       });
-  }, [activeReport, viewMode, seriesSlice, activeKeys, chartWidth, datasetSignature]);
+  }, [activeReport, viewMode, seriesSlice, activeKeys, chartWidth, datasetSignature, setHoveredIdx]);
 
   // ---------------------------------------------------------------------------
   // D3 CONTEXT BRUSH: Mini Timeline for Interactive Window Zooming
@@ -549,7 +557,7 @@ export default function DrawdownRiskAttributionD3({
       .attr('fill-opacity', 0.16)
       .attr('stroke', '#0F766E')
       .attr('stroke-width', 1);
-  }, [activeReport, viewMode, chartWidth, zoomDomain]);
+  }, [activeReport, viewMode, chartWidth, zoomDomain, setZoomDomain]);
 
   // ---------------------------------------------------------------------------
   // D3 CHART 2: Diverging Horizontal Bar Chart for Top Drawdown Episodes

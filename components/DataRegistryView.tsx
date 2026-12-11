@@ -22,13 +22,19 @@ import {
   SanityCheckResult,
   UsdMetadata,
 } from '@/lib/quant/types';
+import type { ArchiveMergeSummary } from '@/lib/quant/marketArchiveMerge';
+import type { MarketArchiveMetaSnapshot } from '@/lib/quant/indexedDbArchive';
 import {
   CloudDownload,
+  Database,
+  Download,
   FileArchive,
   FileSpreadsheet,
   Settings2,
   ShieldAlert,
   ShieldCheck,
+  Trash2,
+  Upload,
 } from 'lucide-react';
 import LeveragedWavePanel from '@/components/LeveragedWavePanel';
 import {
@@ -44,6 +50,11 @@ interface DataRegistryViewProps {
   onChangeGoldBenchmarkMode?: (mode: string) => void;
   navInputsBySymbol?: Record<string, string>;
   onChangeNavInput?: (symbol: string, value: string) => void;
+  archiveMeta?: MarketArchiveMetaSnapshot | null;
+  lastMergeSummary?: ArchiveMergeSummary | null;
+  onExportMarketArchive?: () => void;
+  onImportMarketArchive?: (rawJson: string) => { ok: boolean; msg: string };
+  onClearMarketArchive?: () => void;
   onApplyCustomData: (
     entries: Record<string, RealUploadedSymbolEntry>,
     sourceDescriptions: string[],
@@ -55,14 +66,32 @@ interface DataRegistryViewProps {
   ) => void;
 }
 
+const CATEGORY_COUNTS = REGISTRY_V11.reduce<Record<AssetCategory, number>>(
+  (acc, asset) => {
+    acc[asset.category] = (acc[asset.category] ?? 0) + 1;
+    return acc;
+  },
+  {
+    GOLD_BENCHMARK: 0,
+    FIXED_INCOME_ETF: 0,
+    LEVERAGED_ETF: 0,
+    SECTOR_ETF: 0,
+    STOCK: 0,
+    COMMODITY_ETF: 0,
+  }
+);
+
+const toPersianCount = (n: number): string =>
+  n.toLocaleString('fa-IR');
+
 const CATEGORY_TABS: Array<{ id: 'ALL' | AssetCategory; label: string }> = [
-  { id: 'ALL', label: 'همه (۳۵ نماد)' },
-  { id: 'GOLD_BENCHMARK', label: 'طلا (۴)' },
-  { id: 'FIXED_INCOME_ETF', label: 'درآمد ثابت (۴)' },
-  { id: 'LEVERAGED_ETF', label: 'اهرمي (۶)' },
-  { id: 'SECTOR_ETF', label: 'بخشی (۷)' },
-  { id: 'STOCK', label: 'لیدر صادراتی (۱۲)' },
-  { id: 'COMMODITY_ETF', label: 'زعفران (۲)' },
+  { id: 'ALL', label: `همه (${toPersianCount(REGISTRY_V11.length)} نماد)` },
+  { id: 'GOLD_BENCHMARK', label: `طلا (${toPersianCount(CATEGORY_COUNTS.GOLD_BENCHMARK)})` },
+  { id: 'FIXED_INCOME_ETF', label: `درآمد ثابت (${toPersianCount(CATEGORY_COUNTS.FIXED_INCOME_ETF)})` },
+  { id: 'LEVERAGED_ETF', label: `اهرمی (${toPersianCount(CATEGORY_COUNTS.LEVERAGED_ETF)})` },
+  { id: 'SECTOR_ETF', label: `بخشی (${toPersianCount(CATEGORY_COUNTS.SECTOR_ETF)})` },
+  { id: 'STOCK', label: `لیدر صادراتی (${toPersianCount(CATEGORY_COUNTS.STOCK)})` },
+  { id: 'COMMODITY_ETF', label: `نقره و زعفران (${toPersianCount(CATEGORY_COUNTS.COMMODITY_ETF)})` },
 ];
 
 export default function DataRegistryView({
@@ -73,6 +102,11 @@ export default function DataRegistryView({
   onChangeGoldBenchmarkMode,
   navInputsBySymbol,
   onChangeNavInput,
+  archiveMeta,
+  lastMergeSummary,
+  onExportMarketArchive,
+  onImportMarketArchive,
+  onClearMarketArchive,
   onApplyCustomData,
 }: DataRegistryViewProps) {
   const [localNavInputs, setLocalNavInputs] = useState<Record<string, string>>({});
@@ -86,6 +120,7 @@ export default function DataRegistryView({
   };
   const zipInputRef = useRef<HTMLInputElement>(null);
   const csvInputRef = useRef<HTMLInputElement>(null);
+  const archiveJsonInputRef = useRef<HTMLInputElement>(null);
 
   const [targetSymbol, setTargetSymbol] = useState<string>('AUTO');
   const [categoryFilter, setCategoryFilter] = useState<'ALL' | AssetCategory>('ALL');
@@ -345,7 +380,7 @@ export default function DataRegistryView({
                 همگام‌سازی ابری تلگرام و بارگذاری ZIP/CSV واقعی TSETMC
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                پشتیبانی کامل از ۳۵ نماد نسخه V28.1 در ۶ گروه به‌همراه <span className="ltr-isolate font-mono" dir="ltr">QUANT_METADATA.json</span> و <span className="ltr-isolate font-mono" dir="ltr">USD_METADATA.txt</span>
+                پشتیبانی کامل از {toPersianCount(REGISTRY_V11.length)} نماد نسخه V32.0 در ۶ گروه به‌همراه <span className="ltr-isolate font-mono" dir="ltr">QUANT_METADATA.json</span> و <span className="ltr-isolate font-mono" dir="ltr">USD_METADATA.txt</span>
               </p>
             </div>
             <button
@@ -528,17 +563,95 @@ export default function DataRegistryView({
             </div>
           )}
 
-          <div className="pt-2 border-t border-slate-100">
-            <div className="text-xs font-medium text-slate-700 mb-1.5">
-              منابع واقعی بارگذاری‌شده در نشست فعلی:
+          <div className="pt-3 border-t border-slate-100 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+                <Database className="w-3.5 h-3.5 text-teal-700" />
+                <span>
+                  آرشیو دائمی تلگرام و CSV (IndexedDB):{' '}
+                  {archiveMeta && archiveMeta.symbolCount > 0 ? (
+                    <span className="font-mono tabular-nums text-teal-800" dir="ltr">
+                      {archiveMeta.symbolCount} symbols · {archiveMeta.totalBars.toLocaleString('en-US')} bars · {archiveMeta.latestJDate}
+                    </span>
+                  ) : (
+                    <span className="text-slate-500 font-normal">در انتظار ذخیره داده</span>
+                  )}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {onExportMarketArchive && (
+                  <button
+                    type="button"
+                    onClick={onExportMarketArchive}
+                    className="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-medium flex items-center gap-1"
+                  >
+                    <Download className="w-3 h-3" />
+                    <span>بکاپ آرشیو</span>
+                  </button>
+                )}
+                {onImportMarketArchive && (
+                  <>
+                    <input
+                      ref={archiveJsonInputRef}
+                      type="file"
+                      accept=".json"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        const txt = await f.text();
+                        const res = onImportMarketArchive(txt);
+                        setUploadStatus({ type: res.ok ? 'ok' : 'err', msg: res.msg });
+                        e.target.value = '';
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => archiveJsonInputRef.current?.click()}
+                      className="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-medium flex items-center gap-1"
+                    >
+                      <Upload className="w-3 h-3" />
+                      <span>بازیابی آرشیو</span>
+                    </button>
+                  </>
+                )}
+                {onClearMarketArchive && (
+                  <button
+                    type="button"
+                    onClick={onClearMarketArchive}
+                    className="px-2.5 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-medium flex items-center gap-1"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>پاک‌کردن آرشیو</span>
+                  </button>
+                )}
+              </div>
             </div>
-            <ul className="space-y-1 text-xs text-slate-600 max-h-28 overflow-y-auto">
-              {loadedSources.map((src, i) => (
-                <li key={i} className="truncate">
-                  {src}
-                </li>
-              ))}
-            </ul>
+
+            {lastMergeSummary && lastMergeSummary.newBarsAdded > 0 && (
+              <div className="text-[11px] text-teal-900 bg-teal-50/70 border border-teal-200 rounded px-2.5 py-1.5">
+                ادغام افزایشی انجام شد: +{lastMergeSummary.newBarsAdded} کندل جدید،{' '}
+                {lastMergeSummary.symbolsPreserved.length} نماد قبلی بدون حذف حفظ شد
+                {lastMergeSummary.rejectedAnomalies > 0
+                  ? ` · ${lastMergeSummary.rejectedAnomalies} ردیف معیوب فیلتر شد`
+                  : ''}
+                .
+              </div>
+            )}
+
+            <div>
+              <div className="text-xs font-medium text-slate-700 mb-1.5">
+                منابع واقعی بارگذاری‌شده در نشست فعلی:
+              </div>
+              <ul className="space-y-1 text-xs text-slate-600 max-h-28 overflow-y-auto">
+                {loadedSources.map((src, i) => (
+                  <li key={i} className="truncate">
+                    {src}
+                  </li>
+                ))}
+              </ul>
+            </div>
           </div>
         </div>
 
@@ -759,7 +872,7 @@ export default function DataRegistryView({
         <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="text-base font-semibold text-slate-900">
-              جهان نمادهای RegistryV11 — نسخه V28.1 (۳۵ نماد در ۶ گروه)
+              جهان نمادهای RegistryV11 — نسخه V32.0 ({toPersianCount(REGISTRY_V11.length)} نماد در ۶ گروه)
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
               فقط نمادهای دارای فایل واقعی با برچسب REAL وارد محاسبات می‌شوند و نمادهای MISSING - EXCLUDED بدون شبیه‌سازی حذف می‌گردند.

@@ -1,3 +1,4 @@
+import { backfillBoardScaleMetadata } from './csvParser';
 import { getIranOfficialHoliday, isIranOfficialHoliday } from './iranHolidays';
 import type { SanitizedBar } from './types';
 
@@ -39,12 +40,116 @@ export function tsetmcBarRialToToman(bar: SanitizedBar): SanitizedBar {
     ...(bar.nav !== undefined && Number.isFinite(bar.nav) && bar.nav > 0
       ? { nav: rialToToman(bar.nav) }
       : {}),
+    ...(bar.rawBoardOpen !== undefined && Number.isFinite(bar.rawBoardOpen) && bar.rawBoardOpen > 0
+      ? { rawBoardOpen: rialToToman(bar.rawBoardOpen) }
+      : {}),
+    ...(bar.rawBoardHigh !== undefined && Number.isFinite(bar.rawBoardHigh) && bar.rawBoardHigh > 0
+      ? { rawBoardHigh: rialToToman(bar.rawBoardHigh) }
+      : {}),
+    ...(bar.rawBoardLow !== undefined && Number.isFinite(bar.rawBoardLow) && bar.rawBoardLow > 0
+      ? { rawBoardLow: rialToToman(bar.rawBoardLow) }
+      : {}),
+    ...(bar.rawBoardClose !== undefined && Number.isFinite(bar.rawBoardClose) && bar.rawBoardClose > 0
+      ? { rawBoardClose: rialToToman(bar.rawBoardClose) }
+      : {}),
+    ...(bar.rawBoardFinal !== undefined && Number.isFinite(bar.rawBoardFinal) && bar.rawBoardFinal > 0
+      ? { rawBoardFinal: rialToToman(bar.rawBoardFinal) }
+      : {}),
   };
 }
 
 export function convertCsvBarsRialToToman(bars: SanitizedBar[]): SanitizedBar[] {
-  return bars.map(tsetmcBarRialToToman);
+  return backfillBoardScaleMetadata(bars).map(tsetmcBarRialToToman);
 }
+
+/**
+ * Returns the TRUE unscaled Tehran Stock Exchange board price (in Toman) for a bar,
+ * immune to forward split-gap continuity scaling (`unadjGapScale` after 5:1 ETF splits like عیار & اهرم).
+ */
+export function getTrueBoardBarPriceToman(bar: SanitizedBar | undefined): number {
+  if (!bar) return 0;
+  if (Number.isFinite(bar.rawBoardFinal) && (bar.rawBoardFinal ?? 0) > 0) {
+    return bar.rawBoardFinal!;
+  }
+  const scale =
+    Number.isFinite(bar.boardScaleFactor) && (bar.boardScaleFactor ?? 1) > 1.02
+      ? bar.boardScaleFactor!
+      : 1;
+  const fallback = bar.final > 0 ? bar.final : bar.close > 0 ? bar.close : bar.adjFinal;
+  return Number.isFinite(fallback) && fallback > 0 ? fallback / scale : 0;
+}
+
+/**
+ * Returns the TRUE unscaled Tehran board OHLC + Final + split scale factor for a bar.
+ */
+export function getTrueBoardBarOhlcToman(bar: SanitizedBar): {
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  final: number;
+  scaleFactor: number;
+} {
+  const scaleFactor =
+    Number.isFinite(bar.boardScaleFactor) && (bar.boardScaleFactor ?? 0) > 0.05
+      ? bar.boardScaleFactor!
+      : 1;
+  const final = getTrueBoardBarPriceToman(bar);
+  const open =
+    Number.isFinite(bar.rawBoardOpen) && (bar.rawBoardOpen ?? 0) > 0
+      ? bar.rawBoardOpen!
+      : bar.open > 0
+        ? bar.open / scaleFactor
+        : final;
+  const close =
+    Number.isFinite(bar.rawBoardClose) && (bar.rawBoardClose ?? 0) > 0
+      ? bar.rawBoardClose!
+      : bar.close > 0
+        ? bar.close / scaleFactor
+        : final;
+  const high =
+    Number.isFinite(bar.rawBoardHigh) && (bar.rawBoardHigh ?? 0) > 0
+      ? bar.rawBoardHigh!
+      : bar.high > 0
+        ? bar.high / scaleFactor
+        : Math.max(open, final, close);
+  const low =
+    Number.isFinite(bar.rawBoardLow) && (bar.rawBoardLow ?? 0) > 0
+      ? bar.rawBoardLow!
+      : bar.low > 0
+        ? bar.low / scaleFactor
+        : Math.min(open, final, close);
+
+  return { open, high, low, close, final, scaleFactor };
+}
+
+/**
+ * Checks whether a live TSETMC quote price is on the same unit/split scale as a symbol's
+ * recent true CSV board price (within ±45% when the latest CSV bar is <= 20 calendar days old).
+ * Protects Paper Trading, Signal Pricing, and NAV Arbitrage Z-Scores from upstream TSETMC
+ * insCode swaps, unadjusted unit splits, or Rial/Toman mismatches.
+ */
+export function isLiveQuoteConsistentWithCsvBar(
+  livePriceToman: number,
+  bar: SanitizedBar | undefined,
+  referenceIsoDate?: string
+): boolean {
+  if (!Number.isFinite(livePriceToman) || livePriceToman <= 0) return false;
+  if (!bar) return true;
+  const csvPx = getTrueBoardBarPriceToman(bar);
+  if (!Number.isFinite(csvPx) || csvPx <= 0 || !bar.date) return true;
+
+  const refIso = referenceIsoDate ?? getTehranMarketStatus().tehranIsoDate;
+  const t1 = Date.parse(`${bar.date}T00:00:00Z`);
+  const t2 = Date.parse(`${refIso}T00:00:00Z`);
+  if (!Number.isFinite(t1) || !Number.isFinite(t2)) return true;
+  const daysGap = Math.abs(Math.round((t2 - t1) / 86_400_000));
+  if (daysGap > 20) return true;
+
+  const relRatio = livePriceToman / csvPx;
+  return relRatio >= 0.55 && relRatio <= 1.85;
+}
+
 
 export function computeShareQtyFromTomanBudget(
   budgetToman: number,
@@ -456,10 +561,11 @@ export function getPreviousTehranBusinessDay(isoDate: string): {
     return { isoDate, jDate: isoDate };
   }
   const cursor = new Date(base.getTime());
-  for (let guard = 0; guard < 10; guard++) {
+  for (let guard = 0; guard < 30; guard++) {
     cursor.setUTCDate(cursor.getUTCDate() - 1);
     const utcDay = cursor.getUTCDay();
-    if (utcDay !== 4 && utcDay !== 5) {
+    const candIso = cursor.toISOString().slice(0, 10);
+    if (utcDay !== 4 && utcDay !== 5 && !isIranOfficialHoliday(candIso)) {
       break;
     }
   }
@@ -550,7 +656,8 @@ export function evaluateMarketDataFreshness(
     for (let guard = 0; guard < 180 && cursor < end; guard++) {
       cursor.setUTCDate(cursor.getUTCDate() + 1);
       const utcDay = cursor.getUTCDay();
-      if (utcDay !== 4 && utcDay !== 5) {
+      const candIso = cursor.toISOString().slice(0, 10);
+      if (utcDay !== 4 && utcDay !== 5 && !isIranOfficialHoliday(candIso)) {
         lagBusinessDays += 1;
       }
     }

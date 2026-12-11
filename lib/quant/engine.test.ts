@@ -53,6 +53,7 @@ import {
   evaluateNavBubble,
   formatScaledCapital,
   getNextTehranBusinessDay,
+  getPreviousTehranBusinessDay,
   getTehranMarketStatus,
   numberToPersianWords,
   tomanToRial,
@@ -385,28 +386,28 @@ test('Runs V28.1_HYBRID_KISS_GOLD_BASE at Row 1 of 18-scenario matrix with ETF-o
   const matrix = runAllBacktestScenarios(ctx);
   assert.equal(matrix.length, 7);
   assert.equal(matrix[0].spec.id, 'v31_core');
-  assert.equal(matrix[0].spec.codeKey, 'V31_5_GOLD_ARB');
+  assert.equal(matrix[0].spec.codeKey, 'V32_0_UNIFIED_ARBITER');
   assert.equal(matrix[0].deltaCagrVsBase, 0);
   assert.equal(matrix[1].spec.id, 'v31_pessimistic_3pct_stress');
-  assert.equal(matrix[1].spec.codeKey, 'V31_PESSIMISTIC_3PCT_STRESS');
+  assert.equal(matrix[1].spec.codeKey, 'V32_PESSIMISTIC_3PCT_STRESS');
   assert.equal(matrix[2].spec.id, 'v31_brutal_5pct_stress');
-  assert.equal(matrix[2].spec.codeKey, 'V31_BRUTAL_5PCT_STRESS');
+  assert.equal(matrix[2].spec.codeKey, 'V32_BRUTAL_5PCT_STRESS');
   assert.equal(matrix[3].spec.id, 'v31_no_leveraged_sniper');
-  assert.equal(matrix[3].spec.codeKey, 'V31_WITH_LEVERAGED_5PCT');
+  assert.equal(matrix[3].spec.codeKey, 'V32_WITH_LEVERAGED_5PCT');
   assert.equal(matrix[4].spec.id, 'v31_with_single_stocks');
   assert.equal(matrix[5].spec.id, 'v31_no_mechanical_alarms');
   assert.equal(matrix[6].spec.id, 'v31_no_brake_or_guards');
 
   const md = formatAiAnalysisMarkdown(matrix, matrix[0].result, ctx);
   const auditPos = md.indexOf('جدول ممیزی ورودی‌های واقعی');
-  const matrixPos = md.indexOf('ماتریس مقایسه سناریوهای بنکدار آنلاین V31');
+  const matrixPos = md.indexOf('ماتریس مقایسه سناریوهای بنکدار آنلاین V32.0');
   assert.ok(auditPos >= 0, 'Audit table must appear in Markdown report');
   assert.ok(matrixPos > auditPos, 'Audit table must appear BEFORE scenario matrix');
-  assert.ok(md.includes('V31_5_GOLD_ARB'));
-  assert.ok(md.includes('V31_PESSIMISTIC_3PCT_STRESS'));
-  assert.ok(md.includes('V31_BRUTAL_5PCT_STRESS'));
-  assert.ok(md.includes('V31_WITH_LEVERAGED_5PCT'));
-  assert.ok(md.includes('ممیزی تخصصی V31'));
+  assert.ok(md.includes('V32_0_UNIFIED_ARBITER'));
+  assert.ok(md.includes('V32_PESSIMISTIC_3PCT_STRESS'));
+  assert.ok(md.includes('V32_BRUTAL_5PCT_STRESS'));
+  assert.ok(md.includes('V32_WITH_LEVERAGED_5PCT'));
+  assert.ok(md.includes('ممیزی تخصصی V32.0'));
   assert.ok(md.includes('تفکیک سود و زیان بنکدار آنلاین V31'));
 });
 
@@ -1259,7 +1260,7 @@ test('StrategyReturnsChart & PortfolioRiskMetricsCard helpers compute multi-stra
   const brutalMatrixRow = liveMatrix.find((r) => r.spec.id === 'v31_brutal_5pct_stress')!;
   assert.equal(brutalRisk.hasData, true);
   assert.equal(brutalRisk.selectedScenarioId, 'v31_brutal_5pct_stress');
-  assert.equal(brutalRisk.selectedCodeKey, 'V31_BRUTAL_5PCT_STRESS');
+  assert.equal(brutalRisk.selectedCodeKey, 'V32_BRUTAL_5PCT_STRESS');
   assert.equal(brutalRisk.sharpeRatio, Number(brutalMatrixRow.result.sharpeRatio.toFixed(2)));
   assert.equal(brutalRisk.maxDdPct, Number(brutalMatrixRow.result.maxDdPct.toFixed(1)));
   assert.equal(brutalRisk.quickScenarioRisks.length, 7);
@@ -1277,8 +1278,8 @@ test('StrategyReturnsChart & PortfolioRiskMetricsCard helpers compute multi-stra
   );
 });
 
-test('RegistryV11 defines 35 symbols across 6 categories and preserves exact طلا vs عیار filename matching', () => {
-  assert.equal(REGISTRY_V11.length, 35);
+test('RegistryV11 defines 49 symbols across 6 categories and preserves exact طلا vs عیار filename matching', () => {
+  assert.equal(REGISTRY_V11.length, 49);
   assert.deepEqual(GOLD_ETF_SYMBOLS, ['عیار', 'لوتوس', 'طلا', 'کهربا']);
   assert.deepEqual(FIXED_INCOME_ETF_SYMBOLS, ['یاقوت', 'کارا', 'افران', 'کمند']);
   assert.deepEqual(LEVERAGED_ETF_SYMBOLS, ['اهرم', 'شتاب', 'موج', 'توان', 'جهش', 'بیدار']);
@@ -1292,7 +1293,7 @@ test('RegistryV11 defines 35 symbols across 6 categories and preserves exact ط�
   assert.equal(counts.LEVERAGED_ETF, 6);
   assert.equal(counts.SECTOR_ETF, 7);
   assert.equal(counts.STOCK, 12);
-  assert.equal(counts.COMMODITY_ETF, 2);
+  assert.equal(counts.COMMODITY_ETF, 16);
 
   // Disambiguation: PRICE_طلا.csv must map to طلا, NOT عیار!
   assert.equal(inferSymbolFromFilename('PRICE_طلا.csv'), 'طلا');
@@ -1998,6 +1999,26 @@ test('generateLiveOrderSheet works in Practice Mode (66M), excludes Fixed-Income
   assert.equal(buySymbols.includes('طلا'), false);
   assert.equal(buySymbols.includes('لوتوس'), false);
 });
+
+test('Bug #10 Fix: getPreviousTehranBusinessDay and evaluateMarketDataFreshness skip Iran official mid-week holidays', () => {
+  // 2026-08-31 (Monday) is Milad Payambar official holiday -> previous business day before Tuesday 2026-09-01 is Sunday 2026-08-30
+  const prevFromTue = getPreviousTehranBusinessDay('2026-09-01');
+  assert.equal(prevFromTue.isoDate, '2026-08-30');
+
+  // Tuesday morning 09:30 Tehran (before close) expecting previous business day (2026-08-30) -> Sunday data is fresh!
+  const tueMorning = new Date('2026-09-01T06:00:00Z');
+  const freshMorning = evaluateMarketDataFreshness('2026-08-30', '1405-06-08', tueMorning);
+  assert.equal(freshMorning.expectedLatestDate, '2026-08-30');
+  assert.equal(freshMorning.isStale, false);
+  assert.equal(freshMorning.lagBusinessDays, 0);
+
+  // Tuesday afternoon 14:30 Tehran (after close) with Sunday 2026-08-30 data -> lag is 1 business day (Tuesday only), NOT 2
+  const tueAfternoon = new Date('2026-09-01T11:00:00Z');
+  const lagTue = evaluateMarketDataFreshness('2026-08-30', '1405-06-08', tueAfternoon);
+  assert.equal(lagTue.isStale, true);
+  assert.equal(lagTue.lagBusinessDays, 1);
+});
+
 
 
 

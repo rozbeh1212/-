@@ -1044,12 +1044,14 @@ export function computeGipsPerformanceSummary(
   const mwrXirrAnnualPct = solveXirrAnnualPct(xirrFlows);
 
   // IAS 29 Triple-Numeraire (Gold & CPI Real Purchasing Power anchored to vault inception date)
-  const earliestTradeDate =
-    normalized.tradeHistory.length > 0
-      ? normalized.tradeHistory[normalized.tradeHistory.length - 1].date
-      : null;
-  const earliestFlowDate =
-    flows.length > 0 ? flows[flows.length - 1].date : null;
+  const tradeDates = normalized.tradeHistory
+    .map((tr) => tr.date)
+    .filter((d): d is string => Boolean(d) && /^\d{4}-\d{2}-\d{2}$/.test(d));
+  const flowDates = flows
+    .map((cf) => cf.date)
+    .filter((d): d is string => Boolean(d) && /^\d{4}-\d{2}-\d{2}$/.test(d));
+  const earliestTradeDate = tradeDates.length > 0 ? [...tradeDates].sort()[0] : null;
+  const earliestFlowDate = flowDates.length > 0 ? [...flowDates].sort()[0] : null;
   const vaultInceptionDate =
     [earliestTradeDate, earliestFlowDate, normalized.lastAccrualDate]
       .filter((d): d is string => Boolean(d))
@@ -1223,10 +1225,14 @@ export function buildDoubleEntryJournal(
   const initCapRial = tomanToRial(normalized.initialCapital);
   const goldShieldRial = Math.round(initCapRial * (10 / 66));
   const safeSkimRial = Math.round(initCapRial * (6 / 66));
-  const goldParkRial =
-    (normalized.goldParkValue ?? 0) > 0 || (normalized.goldParkUnits ?? 0) > 0
-      ? Math.round(initCapRial * (30 / 66))
-      : 0;
+  const hadOpeningGoldPark =
+    (normalized.goldParkValue ?? 0) > 0 ||
+    (normalized.goldParkUnits ?? 0) > 0 ||
+    normalized.tradeHistory.some((tr) => (tr.fundingFromGoldPark ?? 0) > 0) ||
+    (normalized.externalCashFlows ?? []).some(
+      (cf) => cf.walletTarget === 'GOLD_PARK' && cf.type !== 'DEPOSIT'
+    );
+  const goldParkRial = hadOpeningGoldPark ? Math.round(initCapRial * (30 / 66)) : 0;
   const freeCashOpenRial = Math.max(
     0,
     initCapRial - goldShieldRial - safeSkimRial - goldParkRial

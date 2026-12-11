@@ -231,3 +231,30 @@ test('3. Enforces Tehran session traps, Magnet Effect emergency override, NAV Bu
     'Wednesday bank withdrawal must warn about T+2 settlement lock'
   );
 });
+
+test('Bug #11 Fix: practiceMode scales order value thresholds and formats Million Toman cleanly', () => {
+  // 4,000 shares @ 1,000 Toman = 4M Toman in practiceMode (66M vault) -> LIGHT_SLICING formatted in میلیون تومان
+  const practicePlan = evaluateExecutionPlan({
+    symbol: 'فملی',
+    side: 'BUY',
+    totalTargetShares: 4_000,
+    alreadyExecutedShares: 0,
+    category: 'STOCK',
+    referencePriceRial: 10_000, // 1,000 Toman
+    practiceMode: true,
+    liveSnapshot: {
+      lastPriceRial: 10_000,
+      yesterdayPriceRial: 10_000,
+      adv20Shares: 500_000,
+    },
+    overrideTehranTime: '11:00',
+    overrideWeekday: 'Sun',
+  });
+  assert.equal(practicePlan.rigourLevel, 'LIGHT_SLICING');
+  assert.ok(
+    practicePlan.rigourExplanationFa.includes('میلیون تومان') &&
+      !practicePlan.rigourExplanationFa.includes('میلیارد تومان'),
+    `practiceMode must display میلیون تومان, got: ${practicePlan.rigourExplanationFa}`
+  );
+});
+

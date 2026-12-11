@@ -20,6 +20,8 @@ import {
   X,
 } from 'lucide-react';
 
+import type { TsetmcGroundingSource } from '@/lib/quant/tsetmcService';
+
 interface TsetmcSyncStatusBarProps {
   syncState: BackgroundSyncState;
   lastSuccessfulSyncIso: string | null;
@@ -28,6 +30,8 @@ interface TsetmcSyncStatusBarProps {
   pollIntervalMs: number;
   isPaused: boolean;
   isRefreshing: boolean;
+  sourceLabelFa?: string;
+  groundingSources?: TsetmcGroundingSource[];
   errorMessageFa?: string;
   onRefreshNow: () => void;
   onChangePollInterval: (nextMs: number) => void;
@@ -42,6 +46,8 @@ export function TsetmcSyncStatusBar({
   pollIntervalMs,
   isPaused,
   isRefreshing,
+  sourceLabelFa,
+  groundingSources,
   errorMessageFa,
   onRefreshNow,
   onChangePollInterval,
@@ -78,7 +84,10 @@ export function TsetmcSyncStatusBar({
         return {
           dotClass: 'bg-teal-600',
           textClass: 'text-teal-800',
-          labelFa: `سرویس پس‌زمینه TSETMC متصل (${liveQuoteCount} نماد زنده)`,
+          labelFa:
+            sourceLabelFa && sourceLabelFa.trim()
+              ? sourceLabelFa
+              : `تابلوی زنده متصل (${liveQuoteCount} نماد زنده)`,
         };
       case 'SYNCING':
         return {
@@ -141,6 +150,28 @@ export function TsetmcSyncStatusBar({
           </strong>{' '}
           <span className="text-slate-500">({relativeFa})</span>
         </span>
+
+        {groundingSources && groundingSources.length > 0 && (
+          <>
+            <span className="text-slate-300 hidden lg:inline" aria-hidden="true">
+              ·
+            </span>
+            <span className="hidden lg:inline-flex items-center gap-1.5 text-[11px] text-slate-500">
+              <span>منبع وب:</span>
+              {groundingSources.slice(0, 2).map((src) => (
+                <a
+                  key={src.url}
+                  href={src.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-teal-700 hover:underline truncate max-w-[140px]"
+                >
+                  {src.title}
+                </a>
+              ))}
+            </span>
+          </>
+        )}
 
         {(syncState === 'ERROR' || syncState === 'FALLBACK') && errorMessageFa && (
           <>

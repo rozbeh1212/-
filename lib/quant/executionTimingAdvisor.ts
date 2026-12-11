@@ -653,8 +653,11 @@ export function evaluateExecutionPlan(
     input.liveSnapshot.navRial > 0 &&
     effectivePriceRial > 0
   ) {
-    navBubblePct =
+    const rawBubble =
       ((effectivePriceRial - input.liveSnapshot.navRial) / input.liveSnapshot.navRial) * 100;
+    if (Number.isFinite(rawBubble) && Math.abs(rawBubble) <= 65) {
+      navBubblePct = rawBubble;
+    }
   }
 
   // Day change & Magnet Effect detection (preferring live TSETMC psGelStaMin static threshold!)
@@ -713,11 +716,17 @@ export function evaluateExecutionPlan(
   } else {
     const isTinyByAdv = adv20Shares > 0 ? remainingAdvPct < 1.0 : true;
     const isTinyByDepth = visibleDepthRatio === null || visibleDepthRatio < 0.25;
-    const isTinyByValue = remainingValueToman < 1_500_000_000; // < 1.5B Toman
+    const tinyCutoffToman = input.practiceMode ? 1_500_000 : 1_500_000_000;
+    const heavyCutoffToman = input.practiceMode ? 6_000_000 : 6_000_000_000;
+    const isTinyByValue = remainingValueToman < tinyCutoffToman;
 
     const isHeavyByAdv = adv20Shares > 0 && remainingAdvPct >= 5.0;
     const isHeavyByDepth = visibleDepthRatio !== null && visibleDepthRatio >= 0.7;
-    const isHeavyByValue = remainingValueToman >= 6_000_000_000; // >= 6B Toman
+    const isHeavyByValue = remainingValueToman >= heavyCutoffToman;
+    const formatOrderValueFa = (val: number) =>
+      input.practiceMode || val < 1_000_000_000
+        ? `${(val / 1_000_000).toFixed(1)} میلیون تومان`
+        : `${(val / 1_000_000_000).toFixed(2)} میلیارد تومان`;
 
     if (isTinyByAdv && isTinyByDepth && isTinyByValue) {
       rigourLevel = 'SIMPLE_ONE_SHOT';
@@ -751,18 +760,14 @@ export function evaluateExecutionPlan(
           visibleDepthRatio !== null
             ? ` و معادل ${(visibleDepthRatio * 100).toFixed(0)}٪ کل حجم ۵ مظنه فعلی تابلو`
             : '';
-        rigourExplanationFa = `مانده سفارش (${(remainingValueToman / 1_000_000_000).toFixed(
-          2
-        )} میلیارد تومان${
+        rigourExplanationFa = `مانده سفارش (${formatOrderValueFa(remainingValueToman)}${
           adv20Shares > 0 ? ` · ${remainingAdvPct.toFixed(1)}٪ میانگین حجم روزانه` : ''
         }${depthNote}) اثر قیمتی محسوس دارد. حتماً در چند پله زمانی با سفارش محدود اجرا کنید تا لغزش (Slippage) کم شود.`;
       }
     } else {
       rigourLevel = 'LIGHT_SLICING';
       rigourTitleFa = 'پله‌بندی سبک (۲ تا ۳ پله) کافی است';
-      rigourExplanationFa = `حجم مانده (${(remainingValueToman / 1_000_000_000).toFixed(
-        2
-      )} میلیارد تومان${
+      rigourExplanationFa = `حجم مانده (${formatOrderValueFa(remainingValueToman)}${
         adv20Shares > 0 ? ` · ${remainingAdvPct.toFixed(2)}٪ از ADV20` : ''
       }) متوسط است؛ نیازی به حساسیت افراطی نیست، تقسیم به ۲ تا ۳ پله با فاصله ۱۵ تا ۲۰ دقیقه بهترین تعادل بین سرعت و کاهش لغزش است.`;
     }

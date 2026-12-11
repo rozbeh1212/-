@@ -93,19 +93,19 @@ const FEATURED_SCENARIO_IDS = new Set([
 ]);
 
 const SHORT_SCENARIO_LABELS: Record<string, string> = {
-  v31_core: 'بنکدار آنلاین V31.5',
-  v31_pessimistic_3pct_stress: 'V31.5 استرس ۳٪',
-  v31_brutal_5pct_stress: 'V31.5 استرس ۵٪',
-  v31_no_leveraged_sniper: 'V31.5 با اهرمی ۵٪',
-  v31_with_single_stocks: 'V31.5 فقط صندوق بخشی',
+  v31_core: 'بنکدار آنلاین V32.0',
+  v31_pessimistic_3pct_stress: 'V32.0 استرس ۳٪',
+  v31_brutal_5pct_stress: 'V32.0 استرس ۵٪',
+  v31_no_leveraged_sniper: 'V32.0 با اهرمی ۵٪',
+  v31_with_single_stocks: 'V32.0 فقط صندوق بخشی',
   v31_no_mechanical_alarms: 'بدون ۵ آلارم',
   v31_no_brake_or_guards: 'بدون ترمز و قفل',
 };
 
 const SHORT_AXIS_LABELS: Record<string, string> = {
-  v31_core: 'V31.5',
-  v31_pessimistic_3pct_stress: 'V31.5-3%',
-  v31_brutal_5pct_stress: 'V31.5-5%',
+  v31_core: 'V32.0',
+  v31_pessimistic_3pct_stress: 'V32.0-3%',
+  v31_brutal_5pct_stress: 'V32.0-5%',
   v31_no_leveraged_sniper: 'With-Lev',
   v31_with_single_stocks: 'ETF-Only',
   v31_no_mechanical_alarms: 'No-Alm',

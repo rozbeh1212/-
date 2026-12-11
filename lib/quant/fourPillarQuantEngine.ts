@@ -386,11 +386,20 @@ export function evaluateMicrostructureUniverse(
 
   return MICROSTRUCTURE_PROFILES.map((prof) => {
     const liveQ = liveQuotes?.[prof.symbol];
-    const lastPrice =
-      liveQ && liveQ.lastPriceToman > 0 ? liveQ.lastPriceToman : prof.basePrice;
-    const inav =
-      liveQ && liveQ.navRial && liveQ.navRial > 0
-        ? liveQ.navRial / 10
+    const hasLivePrice = Boolean(liveQ && liveQ.lastPriceToman > 0);
+    const lastPrice = hasLivePrice ? liveQ!.lastPriceToman : prof.basePrice;
+    const rawLiveNavToman =
+      liveQ && liveQ.navRial && liveQ.navRial > 0 ? liveQ.navRial / 10 : undefined;
+    const validLiveNavToman =
+      rawLiveNavToman &&
+      rawLiveNavToman > 0 &&
+      Math.abs(((lastPrice - rawLiveNavToman) / rawLiveNavToman) * 100) <= 65
+        ? rawLiveNavToman
+        : undefined;
+    const inav = validLiveNavToman
+      ? validLiveNavToman
+      : hasLivePrice
+        ? lastPrice
         : lastPrice * (prof.baseInav / prof.basePrice);
 
     const stressBubbleBump = stressMode ? (prof.assetGroup === 'نقره' ? 0.022 : 0.012) : 0;

@@ -6,6 +6,7 @@ import {
   analyzeRightIssueArbitrage,
   analyzeSptErgodicGrowth,
   blackScholesCallPrice,
+  buildQuantLoopholeDiagnostics,
   calibrateCausalOuAr1,
   computeFernholzExcessGrowth,
   computeLevyAreaLeadLag,
@@ -337,3 +338,88 @@ test('V31.4 Regression Guard: Locked V31.4_GOLD_HOME engine remains untouched an
   });
   assert.equal(bt.blocked, true, 'Locked V31.4 strict real-data gate must remain intact');
 });
+
+test('Bug #9 Fix: buildQuantLoopholeDiagnostics preserves shared date alignment across halted bars and gapped USD_FX', () => {
+  const calendar = Array.from({ length: 70 }, (_, i) => {
+    const dt = new Date(Date.UTC(2025, 0, 1 + i));
+    return {
+      date: dt.toISOString().slice(0, 10),
+      jDate: `1403-10-${String(12 + i).padStart(2, '0')}`,
+    };
+  });
+  const macro = calendar.map((c, i) => ({
+    date: c.date,
+    jDate: c.jDate,
+    cpiIndex: 100 + i * 0.1,
+    usdFxRate: i % 7 === 0 && i > 0 ? 0 : 70_000 + i * 250,
+    usdFreeRate: i % 7 === 0 && i > 0 ? 0 : 70_000 + i * 250,
+    akhzaAnnualRate: 0.34,
+  }));
+  const macroByDate = new Map(macro.map((m) => [m.date, m]));
+
+  const makeAssetBars = (skipIndices: Set<number>, base: number, slope: number) =>
+    calendar
+      .map((c, i) => {
+        if (skipIndices.has(i)) return null;
+        const px = base + i * slope;
+        return {
+          date: c.date,
+          jDate: c.jDate,
+          open: px,
+          high: px * 1.01,
+          low: px * 0.99,
+          close: px,
+          final: px,
+          adjFinal: px,
+          volume: 1_000_000,
+          value: px * 1_000_000,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+
+  // فملی halted for 15 middle sessions while عیار trades all 70 days
+  const halted = new Set<number>([10, 11, 12, 13, 14, 25, 26, 27, 28, 29, 40, 41, 42, 43, 44]);
+  const ayarBars = makeAssetBars(new Set(), 10_000, 80);
+  const femeliBars = makeAssetBars(halted, 1_500, 12);
+
+  const mockCtx = {
+    calendar,
+    macro,
+    macroByDate,
+    macroAvailability: { cpi: true, usd: true, akhza: true },
+    datasets: { عیار: ayarBars, فملی: femeliBars },
+    barsBySymbolDate: {
+      عیار: new Map(ayarBars.map((b) => [b.date, b])),
+      فملی: new Map(femeliBars.map((b) => [b.date, b])),
+    },
+    indicatorsBySymbol: {},
+    marketBreadthGoldPctByDate: new Map(),
+    marketFlow5DByDate: new Map(),
+    narrowBandCrisisByDate: new Map(),
+    goldBubbleStressByDate: new Map(),
+    lowBubbleGoldIndexByDate: new Map(),
+    masterDates: calendar.map((c) => c.date),
+    goldBenchmarkSymbol: 'عیار',
+    goldBenchmarkMode: 'AUTO',
+    loadedGoldEtfs: ['عیار'],
+    loadedSilverEtfs: [],
+    goldEtfComparisons: [],
+    fixedIncomeYieldSummary: { bestSymbol: null, bestAnnualYieldPct: 0, items: [], sourceLabelFa: '' },
+    overlapStartDate: calendar[0].date,
+    overlapStartJDate: calendar[0].jDate,
+    overlapEndDate: calendar[calendar.length - 1].date,
+    overlapEndJDate: calendar[calendar.length - 1].jDate,
+    auditRows: [],
+  } as unknown as PrecomputedMarket;
+
+  const bundle = buildQuantLoopholeDiagnostics(mockCtx);
+  assert.equal(bundle.hasRealUploadedData, true);
+  assert.equal(bundle.sptErgodicGrowth.hasEnoughData, true);
+  // Both عیار and halted فملی align across full 69 return days instead of shrinking to traded-only count 54
+  assert.equal(bundle.sptErgodicGrowth.windowDaysUsed, 69);
+  assert.equal(bundle.levyAreaLeadLag.hasEnoughData, true);
+  // Trailing window max 60 days aligned across USD_FX, عیار, فملی
+  assert.equal(bundle.levyAreaLeadLag.windowDaysUsed, 60);
+  assert.ok(bundle.levyAreaLeadLag.symbols.includes('USD_FX'));
+});
+

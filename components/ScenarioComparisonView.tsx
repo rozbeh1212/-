@@ -162,10 +162,10 @@ export default function ScenarioComparisonView({
         <div>
           <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-teal-700" />
-            ماتریس مقایسه سناریوها و ممیزی بنکدار آنلاین V31
+            ماتریس مقایسه سناریوها و ممیزی بنکدار آنلاین V32.0
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
-            مقایسه V31 استاندارد، استرس ۳٪ و ۵٪، حذف باکت اهرمی، تک‌سهم‌ها و آزمون کور ۱۴۰۴–۱۴۰۵ در برابر سبد ۶۶/۳۴ و ۱۰۰٪ طلا ({rows.length} سناریو)
+            مقایسه V32.0 استاندارد، استرس ۳٪ و ۵٪، حذف باکت اهرمی، تک‌سهم‌ها و آزمون کور ۱۴۰۴–۱۴۰۵ در برابر سبد ۶۶/۳۴ و ۱۰۰٪ طلا ({rows.length} سناریو)
           </p>
         </div>
 
@@ -237,7 +237,7 @@ export default function ScenarioComparisonView({
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
           <div className="bg-white border border-teal-300 rounded-xl p-4">
             <div className="text-xs font-bold text-teal-900">
-              ۱. بنکدار آنلاین V31 (موتور واحد)
+              ۱. بنکدار آنلاین V32.0 (موتور واحد)
             </div>
             <div className="mt-2 flex items-baseline justify-between">
               <span dir="ltr" className="text-xl font-bold font-mono tabular-nums text-teal-800">
@@ -256,7 +256,7 @@ export default function ScenarioComparisonView({
           {v31Stress5 && !v31Stress5.result.blocked && (
             <div className="bg-white border border-rose-300 rounded-xl p-4">
               <div className="text-xs font-bold text-rose-900">
-                ۲. V31 استرس خشن ۵٪ (۲.۵٪ هر سر)
+                ۲. V32.0 استرس خشن ۵٪ (۲.۵٪ هر سر)
               </div>
               <div className="mt-2 flex items-baseline justify-between">
                 <span dir="ltr" className="text-xl font-bold font-mono tabular-nums text-rose-800">
@@ -316,11 +316,11 @@ export default function ScenarioComparisonView({
             <div className="px-5 py-4 border-b border-slate-100">
               <h3 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 text-teal-700" />
-                مقایسه تخصصی V31، استرس ۳٪ و ۵٪، بدون اهرمی، ۶۶/۳۴ و ۱۰۰٪ طلا
+                مقایسه تخصصی V32.0، استرس ۳٪ و ۵٪، بدون اهرمی، ۶۶/۳۴ و ۱۰۰٪ طلا
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
                 {va.oosValidation?.available
-                  ? `آزمون کور (${va.oosValidation.windowStartJDate} تا ${va.oosValidation.windowEndJDate}): V31 ${fmtSignedPct(va.oosValidation.v31CagrPct)} · استرس ۵٪ ${fmtSignedPct(va.oosValidation.v31Stress5CagrPct)} · سبد ۶۶/۳۴ ${fmtSignedPct(va.oosValidation.passive6634CagrPct)} · طلا ${fmtSignedPct(va.oosValidation.gold100CagrPct)}`
+                  ? `آزمون کور (${va.oosValidation.windowStartJDate} تا ${va.oosValidation.windowEndJDate}): V32.0 ${fmtSignedPct(va.oosValidation.v31CagrPct)} · استرس ۵٪ ${fmtSignedPct(va.oosValidation.v31Stress5CagrPct)} · سبد ۶۶/۳۴ ${fmtSignedPct(va.oosValidation.passive6634CagrPct)} · طلا ${fmtSignedPct(va.oosValidation.gold100CagrPct)}`
                   : 'اجرای قطعی T+1 برای همه سفارش‌ها · شارپ واقعی منهای اخزا · Fixed MAE تعدیل‌شده'}
               </p>
             </div>
@@ -329,7 +329,7 @@ export default function ScenarioComparisonView({
                 <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
                   <tr>
                     <th className="py-2.5 px-3 font-medium">شاخص ممیزی</th>
-                    <th className="py-2.5 px-3 font-semibold text-left text-teal-800">V31 اصلی</th>
+                    <th className="py-2.5 px-3 font-semibold text-left text-teal-800">V32.0 اصلی</th>
                     <th className="py-2.5 px-3 font-medium text-left text-amber-800">استرس ۳٪</th>
                     <th className="py-2.5 px-3 font-medium text-left text-rose-800">استرس ۵٪</th>
                     <th className="py-2.5 px-3 font-medium text-left text-blue-800">بدون اهرمی</th>
@@ -441,7 +441,7 @@ export default function ScenarioComparisonView({
           <section className="xl:col-span-5 bg-white border border-slate-200 rounded-xl overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-100">
               <h3 className="text-sm sm:text-base font-bold text-slate-900">
-                تفکیک دقیق سود و زیان V31 (PnL Attribution)
+                تفکیک دقیق سود و زیان V32.0 (PnL Attribution)
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
                 جمع سهم‌ها دقیقاً{' '}
@@ -493,13 +493,13 @@ export default function ScenarioComparisonView({
         <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
             <h3 className="text-sm sm:text-base font-bold text-slate-900">
-              جدول مقایسه‌ای {rows.length} سناریوی بنکدار آنلاین V31
+              جدول مقایسه‌ای {rows.length} سناریوی بنکدار آنلاین V32.0
             </h3>
             <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
               {(
                 [
                   ['all', `همه (${rows.length})`],
-                  ['core', 'هسته V31'],
+                  ['core', 'هسته V32.0'],
                   ['ablation', 'آزمون اثر ماژول‌ها'],
                   ['audit', 'استرس‌تست اصطکاک'],
                 ] as const
@@ -527,7 +527,7 @@ export default function ScenarioComparisonView({
                   <th className="py-2.5 px-3 font-medium">سناریو و کلید</th>
                   <th className="py-2.5 px-3 font-medium text-left">CAGR</th>
                   <th className="py-2.5 px-3 font-medium text-left">Real CAGR</th>
-                  <th className="py-2.5 px-3 font-medium text-left">Δ vs V31</th>
+                  <th className="py-2.5 px-3 font-medium text-left">Δ vs V32.0</th>
                   <th className="py-2.5 px-3 font-medium text-left">Win Rate</th>
                   <th className="py-2.5 px-3 font-medium text-left">Max DD</th>
                   <th className="py-2.5 px-3 font-medium text-left">شارپ اخزا</th>
@@ -607,7 +607,7 @@ export default function ScenarioComparisonView({
         <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-100">
             <h3 className="text-sm sm:text-base font-bold text-slate-900">
-              آزمون حساسیت ±۱۰٪ آستانه‌های V31 (sensitivity10Pct)
+              آزمون حساسیت ±۱۰٪ آستانه‌های V32.0 (sensitivity10Pct)
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
               سنجش پایداری موتور در برابر تغییر ±۱۰٪ آستانه‌های دماسنج و تخفیف NAV برای اثبات عدم بیش‌برازش (Overfitting)

@@ -22,6 +22,10 @@ import LivePortfolioRiskAndRebalancePanel from '@/components/LivePortfolioRiskAn
 import IranAccountingLedgerPanel from '@/components/IranAccountingLedgerPanel';
 import BrokerAutoImportCard from '@/components/BrokerAutoImportCard';
 import SystemConnectionMap, { WorkspaceJumpTarget } from '@/components/SystemConnectionMap';
+import PmsGoldSpreadAlertCenter from '@/components/PmsGoldSpreadAlertCenter';
+import PmsTransactionReconciliationPanel from '@/components/PmsTransactionReconciliationPanel';
+import PmsNominalVsMarketChart from '@/components/PmsNominalVsMarketChart';
+import type { TsetmcTickerQuote } from '@/lib/quant/tsetmcService';
 import {
   DEFAULT_LIVE_RISK_SETTINGS,
   evaluateAdtvSlippageAlert,
@@ -58,6 +62,7 @@ import {
   Copy,
   Download,
   GitBranch,
+  GitMerge,
   Pencil,
   Play,
   RefreshCw,
@@ -73,6 +78,7 @@ interface LivePmsViewProps {
   ctx: PrecomputedMarket;
   flags: FeatureFlags;
   vault: VaultState;
+  liveQuotes?: TsetmcTickerQuote[];
   onUpdateVault: (next: VaultState) => void;
   practiceMode?: boolean;
   onTogglePracticeMode?: (enabled: boolean) => void;
@@ -133,6 +139,7 @@ export default function LivePmsView({
   ctx,
   flags,
   vault,
+  liveQuotes,
   onUpdateVault,
   practiceMode = false,
   onTogglePracticeMode,
@@ -146,7 +153,9 @@ export default function LivePmsView({
   onNavigateWorkspaceTab,
 }: LivePmsViewProps) {
   const safeVault = useMemo(() => normalizeVaultState(vault), [vault]);
-  const [pmsSubTab, setPmsSubTab] = useState<'trades' | 'risk' | 'accounting'>('trades');
+  const [pmsSubTab, setPmsSubTab] = useState<
+    'trades' | 'reconciliation' | 'risk' | 'accounting'
+  >('trades');
   const [showConnectionMap, setShowConnectionMap] = useState<boolean>(false);
 
   const handleConnectionJump = (target: WorkspaceJumpTarget) => {
@@ -676,6 +685,14 @@ export default function LivePmsView({
         )}
       </section>
 
+      {/* Real-Time Gold ETF Spread Anomaly Monitor & PMS Alert Notifications */}
+      <PmsGoldSpreadAlertCenter
+        ctx={ctx}
+        liveQuotes={liveQuotes}
+        onNotifyAction={onNotifyAction}
+        onSendToExecutionAdvisor={onSendToExecutionAdvisor}
+      />
+
       {/* Feature 1: Two-Step Settlement Queue (T+2 -> T+1) */}
       {pendingSettlements.length > 0 && (
         <section
@@ -817,11 +834,21 @@ export default function LivePmsView({
           >
             {formatScaledCapital(safeVault.freeCash)}
           </div>
-          <div className="mt-1 text-xs text-slate-500">
-            سود ۳۶۵ روزه:{' '}
-            <span dir="ltr" className="inline-block font-mono tabular-nums">
-              {formatScaledCapital(safeVault.fixedIncomeInterestEarned)}
+          <div className="mt-1 flex items-center justify-between gap-2 text-xs text-slate-500">
+            <span>
+              سود ۳۶۵ روزه:{' '}
+              <span dir="ltr" className="inline-block font-mono tabular-nums">
+                {formatScaledCapital(safeVault.fixedIncomeInterestEarned)}
+              </span>
             </span>
+            <button
+              type="button"
+              data-testid="pms-open-reconciliation-shortcut"
+              onClick={() => setPmsSubTab('reconciliation')}
+              className="text-[11px] font-semibold text-teal-700 hover:text-teal-900 hover:underline whitespace-nowrap"
+            >
+              تطبیق موجودی ←
+            </button>
           </div>
         </div>
 
@@ -932,6 +959,22 @@ export default function LivePmsView({
         <button
           type="button"
           role="tab"
+          aria-selected={pmsSubTab === 'reconciliation'}
+          data-testid="pms-subtab-reconciliation"
+          onClick={() => setPmsSubTab('reconciliation')}
+          className={`flex-1 min-w-[170px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold rounded-lg transition-colors whitespace-nowrap ${
+            pmsSubTab === 'reconciliation'
+              ? 'bg-white text-slate-900 shadow-xs border border-slate-200'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <GitMerge className="w-4 h-4 text-teal-700 shrink-0" />
+          <span>تحلیل تراکنش (Sankey) و ارزش بازار</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
           aria-selected={pmsSubTab === 'risk'}
           data-testid="pms-subtab-risk"
           onClick={() => setPmsSubTab('risk')}
@@ -961,6 +1004,22 @@ export default function LivePmsView({
           <span>حسابداری استاندارد ایران (GIPS / دفترکل)</span>
         </button>
       </nav>
+
+      {/* SUB-TAB 2: Transaction Reconciliation (Recharts Sankey) + Nominal vs Live Market Value Chart */}
+      {pmsSubTab === 'reconciliation' && (
+        <div className="space-y-6">
+          <PmsTransactionReconciliationPanel
+            vault={safeVault}
+            ctx={ctx}
+            liveQuotes={liveQuotes}
+          />
+          <PmsNominalVsMarketChart
+            vault={safeVault}
+            ctx={ctx}
+            liveQuotes={liveQuotes}
+          />
+        </div>
+      )}
 
       {/* SUB-TAB 2: Live Portfolio Sharpe/MaxDD + Markowitz Auto-Rebalance + Active Trading On/Off Toggles */}
       {pmsSubTab === 'risk' && (

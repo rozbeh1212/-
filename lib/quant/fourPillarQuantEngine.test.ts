@@ -138,3 +138,60 @@ test('Pillar 4: HRP weights sum to 1, reduce vol vs 1/N, DSR penalizes trials, a
   assert.equal(snap.pillar3_codalFundamentals.universe.length, 5);
   assert.equal(snap.pillar4_portfolioHrpMetaDsr.allocations.length, 5);
 });
+
+test('BUGFIX REGRESSION: evaluateMicrostructureUniverse does not fabricate seed iNAV discounts on live quotes missing navRial & rejects >65% outliers', () => {
+  const universe = evaluateMicrostructureUniverse(2.5, false, {
+    // Individual equity (no ETF NAV exists on TSETMC) -> bubblePct must be exact 0%, not hardcoded -7.08%
+    فملی: {
+      symbol: 'فملی',
+      nameFa: 'ملی مس',
+      lastPriceRial: 25_000,
+      finalPriceRial: 25_000,
+      yesterdayPriceRial: 24_800,
+      lastPriceToman: 2_500,
+      finalPriceToman: 2_500,
+      changePct: 0.8,
+      volume: 100_000_000,
+      valueRial: 2_500_000_000_000,
+      hEvenStr: '12:00:00',
+      dEvenStr: '1405-09-09',
+      isHalted: false,
+      queueStatus: 'NORMAL',
+      dailyBandPct: 3,
+      isNarrowBandCrisis: false,
+      fetchedAt: new Date().toISOString(),
+      source: 'TSETMC_LIVE',
+    },
+    // Corrupted >65% navRial outlier on نقران -> rejected safely -> bubblePct = 0%, no false halt risk
+    نقران: {
+      symbol: 'نقران',
+      nameFa: 'صندوق نقره نقران',
+      lastPriceRial: 15_000,
+      finalPriceRial: 15_000,
+      yesterdayPriceRial: 15_000,
+      lastPriceToman: 1_500,
+      finalPriceToman: 1_500,
+      navRial: 1_500,
+      changePct: 0,
+      volume: 1_000_000,
+      valueRial: 15_000_000_000,
+      hEvenStr: '12:00:00',
+      dEvenStr: '1405-09-09',
+      isHalted: false,
+      queueStatus: 'NORMAL',
+      dailyBandPct: 5,
+      isNarrowBandCrisis: false,
+      fetchedAt: new Date().toISOString(),
+      source: 'TSETMC_LIVE',
+    },
+  });
+
+  const femeli = universe.find((u) => u.symbol === 'فملی');
+  const noghran = universe.find((u) => u.symbol === 'نقران');
+  assert.ok(femeli && noghran);
+  assert.equal(femeli.bubblePct, 0);
+  assert.equal(femeli.inavToman, 2_500);
+  assert.equal(noghran.bubblePct, 0);
+  assert.equal(noghran.supervisoryHaltRisk, false);
+});
+

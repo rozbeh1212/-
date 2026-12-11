@@ -18,7 +18,6 @@ import {
   LayoutDashboard,
   RefreshCw,
   Shield,
-  ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
   TrendingUp,
@@ -36,9 +35,14 @@ import {
 } from '@/lib/quant/backtestEngine';
 import { DEFAULT_GOLD_PRICE_TOMAN, getTehranMarketStatus } from '@/lib/quant/persianFormat';
 import { getDetailedBullionStatArbReport } from '@/lib/quant/bullionStatArbReport';
+import {
+  buildBatchT1LiquidityRadar,
+  buildExecutionDisciplineAudit,
+  buildFxGapTimelineAndRegime,
+} from '@/lib/quant/executionIntelAudit';
 import { buildFourPillarQuantSnapshot } from '@/lib/quant/fourPillarQuantEngine';
 import { buildQuantLoopholeDiagnostics } from '@/lib/quant/iranQuantMath';
-import { recordPmsTrade } from '@/lib/quant/pmsEngine';
+import { recordPmsTrade, resolveVaultGoldValuesToman } from '@/lib/quant/pmsEngine';
 import { TsetmcTickerQuote } from '@/lib/quant/tsetmcService';
 import {
   BacktestResult,
@@ -47,12 +51,38 @@ import {
   V31Checkboxes,
   VaultState,
 } from '@/lib/quant/types';
-import BucketFluctuationRechartsPanel from './BucketFluctuationRechartsPanel';
-import BullionStatArbBacktestPanel from './BullionStatArbBacktestPanel';
-import DrawdownRiskAttributionD3 from './DrawdownRiskAttributionD3';
-import FourPillarQuantLabPanel from './FourPillarQuantLabPanel';
-import IranQuantLoopholeLab from './IranQuantLoopholeLab';
-import SymbolBubbleMathLab from './SymbolBubbleMathLab';
+import type {
+  AcademicLiveSignalsBundle,
+  AcademicOverlayConfig,
+  UnifiedAcademicOverlayResult,
+} from '@/lib/quant/unifiedAcademicOverlay';
+import { dynamicWithRetry } from '@/lib/dynamicWithRetry';
+import FxGapIntelPanel from './FxGapIntelPanel';
+
+const AcademicOverlayControlPanel = dynamicWithRetry(
+  () => import('./AcademicOverlayControlPanel')
+);
+const BucketFluctuationRechartsPanel = dynamicWithRetry(
+  () => import('./BucketFluctuationRechartsPanel')
+);
+const BullionStatArbBacktestPanel = dynamicWithRetry(
+  () => import('./BullionStatArbBacktestPanel')
+);
+const DrawdownRiskAttributionD3 = dynamicWithRetry(
+  () => import('./DrawdownRiskAttributionD3')
+);
+const ExecutionAuditJournalPanel = dynamicWithRetry(
+  () => import('./ExecutionAuditJournalPanel')
+);
+const FourPillarQuantLabPanel = dynamicWithRetry(
+  () => import('./FourPillarQuantLabPanel')
+);
+const IranQuantLoopholeLab = dynamicWithRetry(
+  () => import('./IranQuantLoopholeLab')
+);
+const SymbolBubbleMathLab = dynamicWithRetry(
+  () => import('./SymbolBubbleMathLab')
+);
 
 export interface V31CommandCenterProps {
   ctx: PrecomputedMarket;
@@ -67,9 +97,18 @@ export interface V31CommandCenterProps {
   onNotifyAction: (messageFa: string) => void;
   onGoToDataTab: () => void;
   onGoToScenariosTab: () => void;
+  onSendToExecutionAdvisor?: (req: {
+    symbol: string;
+    side: 'BUY' | 'SELL';
+    shares: number;
+    reasonFa?: string;
+  }) => void;
+  academicOverlayConfig?: AcademicOverlayConfig;
+  onChangeAcademicOverlayConfig?: (next: AcademicOverlayConfig) => void;
+  unifiedAcademicOverlay?: UnifiedAcademicOverlayResult;
+  academicLiveSignals?: AcademicLiveSignalsBundle;
 }
 
-type SignalFilterMode = 'ALL' | 'ENTRIES' | 'EXITS' | 'SILVER_SAFFRON' | 'LEVERAGED';
 type V32WorkspaceTab = 'desk' | 'audit' | 'loophole_lab';
 
 interface QuickTradeModalState {
@@ -79,6 +118,8 @@ interface QuickTradeModalState {
   priceToman: number;
   amountToman: number;
   shares: number;
+  suggestedPriceToman: number;
+  suggestedShares: number;
   noteFa: string;
 }
 
@@ -106,14 +147,6 @@ function fmtSignedPct(val: number, decimals = 1): string {
   return `${sign}${val.toFixed(decimals)}%`;
 }
 
-function scoreBarColor(score: number, antiTrap?: boolean): string {
-  if (antiTrap) return 'bg-rose-600';
-  if (score >= 75) return 'bg-emerald-600';
-  if (score >= 55) return 'bg-teal-600';
-  if (score >= 35) return 'bg-amber-500';
-  return 'bg-slate-400';
-}
-
 export default function V31CommandCenter({
   ctx,
   vault,
@@ -127,11 +160,14 @@ export default function V31CommandCenter({
   onNotifyAction,
   onGoToDataTab,
   onGoToScenariosTab,
+  onSendToExecutionAdvisor,
+  academicOverlayConfig,
+  onChangeAcademicOverlayConfig,
+  unifiedAcademicOverlay,
+  academicLiveSignals,
 }: V31CommandCenterProps) {
   // Default landing tab = Tab 1: Live Real Portfolio Desk & Unified Signal Leaderboard
   const [activeWorkspaceTab, setActiveWorkspaceTab] = useState<V32WorkspaceTab>('desk');
-  const [filterMode, setFilterMode] = useState<SignalFilterMode>('ALL');
-  const [expandedSignalSym, setExpandedSignalSym] = useState<string | null>(null);
   const [showLegacyPanels, setShowLegacyPanels] = useState<boolean>(false);
   const [showBalanceEditor, setShowBalanceEditor] = useState<boolean>(false);
   const [editGoldB, setEditGoldB] = useState<string>('');
@@ -159,17 +195,19 @@ export default function V31CommandCenter({
   }, [ctx, lastIdx, activeCheckboxes, vault, liveQuotes]);
 
   // Concrete ranked T+1 actionable orders for the Executive Command Banner
+  // STRICT OWNERSHIP GUARD: SELL / Switch is ONLY valid if user actually holds > 0 shares!
   const tomorrowActionOrders = useMemo(() => {
     if (liveEval.blocked) return [];
     const actions = liveEval.signals.filter((s) => {
-      const isAction =
-        s.actionType === 'BUY_TRANCHE' ||
-        s.actionType === 'SNIPER_BUY' ||
+      const isBuy = s.actionType === 'BUY_TRANCHE' || s.actionType === 'SNIPER_BUY';
+      const isSellOrSwitch =
         s.actionType === 'SELL_TRANCHE' ||
         s.actionType === 'SNIPER_BUBBLE_EXIT' ||
         s.actionType === 'TRIM_BUBBLE' ||
         Boolean(s.silverNavSwitchTarget);
-      return isAction && (s.enabledByCheckbox || s.heldShares > 0);
+      const validBuy = isBuy && s.enabledByCheckbox && !s.antiTrapVetoed;
+      const validSell = isSellOrSwitch && s.heldShares > 0;
+      return validBuy || validSell;
     });
     return [...actions].sort((a, b) => {
       const aIsSell = a.actionType === 'SELL_TRANCHE' || a.actionType === 'SNIPER_BUBBLE_EXIT' || a.actionType === 'TRIM_BUBBLE' ? 0 : 1;
@@ -179,13 +217,41 @@ export default function V31CommandCenter({
     });
   }, [liveEval]);
 
+  // Item 3: Pre-execution T+1 Liquidity, Queue Lock & Per-Capita Buyer Power Radar
+  const liquidityRadarBySymbol = useMemo(() => {
+    if (liveEval.blocked) return {};
+    return buildBatchT1LiquidityRadar(liveEval.signals, liveQuotes, 0.12);
+  }, [liveEval, liveQuotes]);
+
+  // Item 4: Tavafoqi vs Free USD FX Gap Regime & Export Sector Brake
+  const fxGapReport = useMemo(
+    () =>
+      buildFxGapTimelineAndRegime({
+        macroBars: ctx.macro,
+        usdMetadata: ctx.usdMetadata,
+      }),
+    [ctx.macro, ctx.usdMetadata]
+  );
+
+  // Item 5: Real Execution vs Theoretical Backtest Slippage & Discipline Audit
+  const executionAudit = useMemo(
+    () =>
+      buildExecutionDisciplineAudit({
+        tradeHistory: vault.tradeHistory,
+        datasets: ctx.datasets,
+        barsBySymbolDate: ctx.barsBySymbolDate,
+        brokerDiscountPct: vault.brokerDiscountPct ?? 0,
+      }),
+    [vault.tradeHistory, vault.brokerDiscountPct, ctx.datasets, ctx.barsBySymbolDate]
+  );
+
   // Live portfolio allocation breakdown
   const portfolioSummary = useMemo(() => {
     const goldPx =
       liveQuotes.find((q) => q.symbol === 'عیار')?.lastPriceToman ||
       ctx.datasets['عیار']?.[ctx.datasets['عیار'].length - 1]?.adjFinal ||
       DEFAULT_GOLD_PRICE_TOMAN;
-    const goldVal = Math.max(0, vault.goldShieldValue + (vault.goldParkValue ?? 0));
+    const goldVal = resolveVaultGoldValuesToman(vault, goldPx).totalGoldToman;
     const akhzaVal = Math.max(0, vault.freeCash + vault.lockedTrancheReserve + vault.safeSkimVault);
 
     let silverVal = 0;
@@ -291,29 +357,6 @@ export default function V31CommandCenter({
     };
   }, [ctx, activeCheckboxes, backtestResult, rerunCounter]);
 
-  const filteredSignals = useMemo(() => {
-    if (liveEval.blocked) return [];
-    const list = liveEval.signals.filter((s) => s.bucket !== 'AKHZA_HUB');
-    switch (filterMode) {
-      case 'ENTRIES':
-        return list.filter((s) => s.actionType === 'BUY_TRANCHE' || s.actionType === 'SNIPER_BUY');
-      case 'EXITS':
-        return list.filter(
-          (s) =>
-            s.actionType === 'SELL_TRANCHE' ||
-            s.actionType === 'SNIPER_BUBBLE_EXIT' ||
-            s.actionType === 'TRIM_BUBBLE' ||
-            Boolean(s.silverNavSwitchTarget)
-        );
-      case 'SILVER_SAFFRON':
-        return list.filter((s) => s.cluster === 'SILVER_ETF' || s.cluster === 'SAFFRON_ETF');
-      case 'LEVERAGED':
-        return list.filter((s) => s.bucket === 'LEVERAGED_SNIPER');
-      default:
-        return list;
-    }
-  }, [liveEval, filterMode]);
-
   const handleCopyTomorrowOrders = async () => {
     const header = `📋 دستورات قطعی فردا (T+1) — بنکدار آنلاین V32.0 داور سیگنال یکپارچه (${liveEval.jDate})`;
     const body =
@@ -335,8 +378,14 @@ export default function V31CommandCenter({
               return `${idx + 1}. [${sideLabel}] ${o.symbol} | امتیاز یکپارچه: ${o.unifiedScore ?? 0}/100 | مبلغ: ${fmtTomanShort(o.recommendedToman)} | ${funding} | ${o.commandFa}`;
             })
             .join('\n');
+    const academicLines =
+      (academicOverlayConfig?.enabled || academicOverlayConfig?.fourPillarsEnabled) &&
+      academicLiveSignals &&
+      academicLiveSignals.clipboardSummaryLines.length > 0
+        ? `\n\n--- استراتژی‌های مکمل فعال (آربیتراژ و موتور ۴ رکن) ---\n${academicLiveSignals.clipboardSummaryLines.join('\n')}`
+        : '';
     try {
-      await navigator.clipboard.writeText(`${header}\n${body}`);
+      await navigator.clipboard.writeText(`${header}\n${body}${academicLines}`);
       setCopiedSummary(true);
       onNotifyAction('لیست دستورات فردا (T+1) در حافظه کپی شد.');
       window.setTimeout(() => setCopiedSummary(false), 2200);
@@ -386,11 +435,16 @@ export default function V31CommandCenter({
       pnlAttribution: core.pnlAttribution,
       sensitivity10Pct: core.sensitivity,
       quantLoopholeDiagnostics,
+      t1LiquidityRadar: liquidityRadarBySymbol,
+      fxGapIntel: fxGapReport,
+      executionDisciplineAudit: executionAudit,
       bullionStatArbBacktest: getDetailedBullionStatArbReport(),
       fourPillarQuantLab: buildFourPillarQuantSnapshot({
         observedSharpe: core.sharpeRatio,
         currentDrawdownPct: -Math.abs(core.maxDdPct),
       }),
+      unifiedAcademicOverlay: unifiedAcademicOverlay ?? null,
+      academicOverlayConfig: academicOverlayConfig ?? null,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], {
       type: 'application/json;charset=utf-8',
@@ -425,9 +479,12 @@ export default function V31CommandCenter({
     onChangeCheckboxes(next);
   };
 
+  const balanceUnitScale = vault.practiceMode ? 1_000_000 : 1_000_000_000;
+  const balanceUnitLabelFa = vault.practiceMode ? 'میلیون تومان' : 'میلیارد تومان';
+
   const handleOpenBalanceEditor = () => {
-    setEditGoldB((portfolioSummary.goldVal / 1_000_000_000).toFixed(2));
-    setEditAkhzaB((vault.freeCash / 1_000_000_000).toFixed(2));
+    setEditGoldB((portfolioSummary.goldVal / balanceUnitScale).toFixed(2));
+    setEditAkhzaB((vault.freeCash / balanceUnitScale).toFixed(2));
     setShowBalanceEditor((v) => !v);
   };
 
@@ -435,8 +492,8 @@ export default function V31CommandCenter({
     const gB = Number(editGoldB);
     const aB = Number(editAkhzaB);
     if (!Number.isFinite(gB) || gB < 0 || !Number.isFinite(aB) || aB < 0) return;
-    const nextGoldVal = Math.round(gB * 1_000_000_000);
-    const nextAkhzaVal = Math.round(aB * 1_000_000_000);
+    const nextGoldVal = Math.round(gB * balanceUnitScale);
+    const nextAkhzaVal = Math.round(aB * balanceUnitScale);
     const nextGoldUnits = Math.round(nextGoldVal / Math.max(1, portfolioSummary.goldPx));
     onUpdateVault(
       {
@@ -458,10 +515,23 @@ export default function V31CommandCenter({
       forcedSide === 'SELL' ||
       sig.actionType === 'SELL_TRANCHE' ||
       sig.actionType === 'SNIPER_BUBBLE_EXIT' ||
-      sig.actionType === 'TRIM_BUBBLE';
+      sig.actionType === 'TRIM_BUBBLE' ||
+      Boolean(sig.silverNavSwitchTarget);
+    const heldShares = Math.max(0, Math.floor(sig.heldShares ?? 0));
+    if (isSell && heldShares <= 0) {
+      onNotifyAction(
+        `فروش «${sig.symbol}» مجاز نیست: این نماد در سبد خریداری‌شده شما موجود نیست.`
+      );
+      return;
+    }
     const px = Math.max(1, Math.round(sig.priceToman));
-    const amt = Math.max(100_000_000, Math.round(sig.recommendedToman || sig.heldValueToman || 500_000_000));
-    const shares = Math.max(1, Math.floor(amt / px));
+    const minOrderFloor = vault.practiceMode ? 1_000_000 : 100_000_000;
+    const defaultOrderFallback = vault.practiceMode ? 5_000_000 : 500_000_000;
+    const amt = Math.max(minOrderFloor, Math.round(sig.recommendedToman || sig.heldValueToman || defaultOrderFallback));
+    let shares = Math.max(1, Math.floor(amt / px));
+    if (isSell) {
+      shares = Math.min(heldShares, shares);
+    }
     setTradeError(null);
     setTradeModal({
       side: isSell ? 'SELL' : 'BUY',
@@ -470,12 +540,19 @@ export default function V31CommandCenter({
       priceToman: px,
       amountToman: shares * px,
       shares,
+      suggestedPriceToman: px,
+      suggestedShares: shares,
       noteFa: sig.commandFa,
     });
   };
 
   const handleSubmitQuickTrade = () => {
     if (!tradeModal) return;
+    const isExactSystemMatch =
+      tradeModal.shares === tradeModal.suggestedShares &&
+      Math.abs(tradeModal.priceToman - tradeModal.suggestedPriceToman) /
+        Math.max(1, tradeModal.suggestedPriceToman) <=
+        0.005;
     const res = recordPmsTrade(vault, {
       symbol: tradeModal.symbol,
       side: tradeModal.side,
@@ -485,6 +562,9 @@ export default function V31CommandCenter({
       jDate: liveEval.jDate,
       safeSkimEnabled: true,
       currentBarIdx: lastIdx,
+      executionSource: isExactSystemMatch ? 'SYSTEM_RECOMMENDED' : 'MANUAL_REAL_PRICE',
+      systemSuggestedPrice: tradeModal.suggestedPriceToman,
+      systemSuggestedShares: tradeModal.suggestedShares,
       reasonOverride: `اجرای V32.0: ${tradeModal.noteFa}`,
     });
     if (res.error) {
@@ -606,6 +686,13 @@ export default function V31CommandCenter({
                     ? 'تامین: اخزا > ۱۰٪ ← مازاد طلا > ۴۵٪'
                     : 'تامین: فقط از سپر اخزا > ۱۰٪'
                   : 'مقصد: تکمیل اخزا ۱۵٪ ← بازگشت به طلا';
+                const liq = liquidityRadarBySymbol[ord.symbol];
+                const liqTone =
+                  liq?.riskLevel === 'HALTED' || liq?.riskLevel === 'QUEUE_LOCKED'
+                    ? 'text-rose-700 font-semibold'
+                    : liq?.riskLevel === 'SPLIT_REQUIRED'
+                      ? 'text-amber-700 font-semibold'
+                      : 'text-emerald-700 font-semibold';
                 return (
                   <div
                     key={`${ord.symbol}-${idx}`}
@@ -636,6 +723,29 @@ export default function V31CommandCenter({
                           : ord.commandFa}
                       </div>
                     </div>
+
+                    {/* Item 3: Pre-Execution Liquidity, Queue-Lock & Tranche-Split Radar */}
+                    {liq && (
+                      <div className="pt-2 border-t border-slate-200/60 text-[11px] space-y-0.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className={liqTone}>{liq.riskLabelFa}</span>
+                          {liq.adtvParticipationPct !== null && (
+                            <span dir="ltr" className="font-mono tabular-nums text-slate-600">
+                              {liq.adtvParticipationPct.toFixed(1)}% ADTV
+                            </span>
+                          )}
+                        </div>
+                        {liq.recommendedDaysToExecute > 1 && (
+                          <div className="text-amber-800">
+                            تقسیم پیشنهادی: <strong dir="ltr" className="font-mono">{liq.recommendedDaysToExecute}</strong> روز کاری ({fmtTomanShort(liq.dailyTranchesToman[0] ?? 0)}/روز)
+                          </div>
+                        )}
+                        <div className="text-slate-500 truncate" title={liq.perCapitaLabelFa}>
+                          {liq.queueAlertFa ?? liq.perCapitaLabelFa}
+                        </div>
+                      </div>
+                    )}
+
                     <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/70 text-[11px]">
                       <div className="space-y-0.5">
                         <div dir="ltr" className="font-mono tabular-nums font-bold text-slate-900">
@@ -658,6 +768,27 @@ export default function V31CommandCenter({
           </div>
         )}
       </section>
+
+      {/* ===================================================================== */}
+      {/* ONE SINGLE MASTER LIVE SIGNALS TABLE (CORE V32.0 + 70B + 4 PILLARS)   */}
+      {/* ===================================================================== */}
+      {academicOverlayConfig &&
+        onChangeAcademicOverlayConfig &&
+        unifiedAcademicOverlay &&
+        academicLiveSignals && (
+          <AcademicOverlayControlPanel
+            config={academicOverlayConfig}
+            onChangeConfig={onChangeAcademicOverlayConfig}
+            overlayResult={unifiedAcademicOverlay}
+            liveSignals={academicLiveSignals}
+            coreSignals={liveEval.blocked ? [] : liveEval.signals}
+            liquidityRadarBySymbol={liquidityRadarBySymbol}
+            loadedSilverEtfs={loadedSilvers}
+            onQuickTradeCoreSignal={openQuickTradeModal}
+            onGoToDataTab={onGoToDataTab}
+            onSendSignalToExecution={onSendToExecutionAdvisor}
+          />
+        )}
 
       {/* ===================================================================== */}
       {/* CLEAN 3-TAB EXECUTIVE NAVIGATION                                      */}
@@ -817,7 +948,7 @@ export default function V31CommandCenter({
             {showBalanceEditor && (
               <div className="border-t border-slate-100 pt-3 flex flex-wrap items-end gap-3 text-xs">
                 <label className="space-y-1">
-                  <span className="text-slate-600 font-semibold block">موجودی طلا (میلیارد تومان)</span>
+                  <span className="text-slate-600 font-semibold block">موجودی طلا ({balanceUnitLabelFa})</span>
                   <input
                     type="number"
                     dir="ltr"
@@ -828,7 +959,7 @@ export default function V31CommandCenter({
                   />
                 </label>
                 <label className="space-y-1">
-                  <span className="text-slate-600 font-semibold block">موجودی نقد اخزا (میلیارد تومان)</span>
+                  <span className="text-slate-600 font-semibold block">موجودی نقد اخزا ({balanceUnitLabelFa})</span>
                   <input
                     type="number"
                     dir="ltr"
@@ -896,236 +1027,8 @@ export default function V31CommandCenter({
             )}
           </section>
 
-          {/* Unified Signal Leaderboard (0..100) */}
-          <section
-            data-testid="v32-unified-leaderboard"
-            className="bg-white border border-slate-200 rounded-xl p-5 space-y-4"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900">
-                  جدول یکپارچه قدرت سیگنال‌ها (امتیاز ۰ تا ۱۰۰ — رقابت سرمایه)
-                </h3>
-                <p className="text-xs text-slate-500">
-                  برای مشاهده تفکیک ۴ رکن امتیاز (دماسنج · جاماندگی طلا/GSR · موج Lévy Area · ریزساختار OWN) روی «جزئیات» هر ردیف کلیک کنید.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {(
-                  [
-                    { id: 'ALL', label: 'همه نمادها' },
-                    { id: 'ENTRIES', label: 'آماده خرید' },
-                    { id: 'EXITS', label: 'آماده فروش' },
-                    { id: 'SILVER_SAFFRON', label: 'نقره و زعفران' },
-                    { id: 'LEVERAGED', label: 'اهرمی' },
-                  ] as { id: SignalFilterMode; label: string }[]
-                ).map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => setFilterMode(f.id)}
-                    className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
-                      filterMode === f.id
-                        ? 'bg-slate-900 text-white'
-                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200/70'
-                    }`}
-                  >
-                    {f.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {filteredSignals.length === 0 ? (
-              <div className="text-xs text-slate-500 bg-slate-50 rounded-lg p-6 text-center">
-                در این فیلتر، سیگنال فعالی برای تاریخ جاری یافت نشد.
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs text-right border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-slate-500">
-                      <th className="py-2.5 px-2 font-semibold">نماد و خوشه</th>
-                      <th className="py-2.5 px-2 font-semibold">امتیاز یکپارچه</th>
-                      <th className="py-2.5 px-2 font-semibold">وضعیت و فرمان</th>
-                      <th className="py-2.5 px-2 font-semibold">دماسنج / جاماندگی</th>
-                      <th className="py-2.5 px-2 font-semibold">پیشنهاد فردا T+1</th>
-                      <th className="py-2.5 px-2 font-semibold">اقدام</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {filteredSignals.map((sig) => {
-                      const score = sig.unifiedScore ?? sig.confidencePct;
-                      const isExpanded = expandedSignalSym === sig.symbol;
-                      const isBuy = sig.actionType === 'BUY_TRANCHE' || sig.actionType === 'SNIPER_BUY';
-                      const isSell =
-                        sig.actionType === 'SELL_TRANCHE' ||
-                        sig.actionType === 'SNIPER_BUBBLE_EXIT' ||
-                        sig.actionType === 'TRIM_BUBBLE';
-                      return (
-                        <React.Fragment key={sig.symbol}>
-                          <tr className="hover:bg-slate-50/80 transition-colors">
-                            <td className="py-2.5 px-2">
-                              <div className="flex items-center gap-1.5">
-                                {sig.unifiedRank !== undefined && (
-                                  <span dir="ltr" className="font-mono text-[11px] font-bold text-teal-700">
-                                    #{sig.unifiedRank}
-                                  </span>
-                                )}
-                                <span className="font-bold text-slate-900">{sig.symbol}</span>
-                                {sig.heldShares > 0 && (
-                                  <span className="text-[10px] font-semibold text-teal-700">
-                                    (در سبد)
-                                  </span>
-                                )}
-                              </div>
-                              <div className="text-[11px] text-slate-500">{sig.clusterLabelFa}</div>
-                            </td>
-
-                            <td className="py-2.5 px-2 min-w-[110px]">
-                              <div className="flex items-center gap-2">
-                                <span
-                                  dir="ltr"
-                                  className={`font-mono tabular-nums font-bold w-8 ${
-                                    sig.antiTrapVetoed
-                                      ? 'text-rose-700'
-                                      : score >= 75
-                                        ? 'text-emerald-700'
-                                        : 'text-slate-900'
-                                  }`}
-                                >
-                                  {score}
-                                </span>
-                                <div className="flex-1 h-1.5 rounded-full bg-slate-100 overflow-hidden max-w-[72px]">
-                                  <div
-                                    className={`h-full ${scoreBarColor(score, sig.antiTrapVetoed)}`}
-                                    style={{ width: `${Math.min(100, Math.max(4, score))}%` }}
-                                  />
-                                </div>
-                              </div>
-                            </td>
-
-                            <td className="py-2.5 px-2">
-                              <div
-                                className={`font-bold ${
-                                  sig.antiTrapVetoed
-                                    ? 'text-rose-700'
-                                    : isBuy
-                                      ? 'text-emerald-700'
-                                      : isSell
-                                        ? 'text-amber-700'
-                                        : 'text-slate-700'
-                                }`}
-                              >
-                                {sig.verdictBadgeFa ?? 'نگهداری آرام'}
-                              </div>
-                              <div className="text-[11px] text-slate-500 max-w-xs truncate">
-                                {sig.commandFa}
-                              </div>
-                            </td>
-
-                            <td className="py-2.5 px-2">
-                              <div dir="ltr" className="font-mono tabular-nums font-semibold text-slate-800">
-                                T={sig.thermometer.toFixed(0)}
-                                {sig.silverGsrZScore !== null && sig.silverGsrZScore !== undefined
-                                  ? ` · GSR Z=${sig.silverGsrZScore >= 0 ? '+' : ''}${sig.silverGsrZScore.toFixed(1)}`
-                                  : sig.isLaggingGoldSma90
-                                    ? ' · Lag Gold'
-                                    : ''}
-                              </div>
-                              <div dir="ltr" className="text-[11px] font-mono tabular-nums text-slate-500">
-                                {Math.round(sig.priceToman).toLocaleString('en-US')} T · BPR {sig.bpr3d.toFixed(2)}
-                              </div>
-                            </td>
-
-                            <td className="py-2.5 px-2">
-                              {sig.recommendedToman > 0 ? (
-                                <div dir="ltr" className="font-mono tabular-nums font-bold text-slate-900">
-                                  {fmtTomanShort(sig.recommendedToman)}
-                                </div>
-                              ) : (
-                                <span className="text-slate-400">—</span>
-                              )}
-                            </td>
-
-                            <td className="py-2.5 px-2">
-                              <div className="flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setExpandedSignalSym((prev) =>
-                                      prev === sig.symbol ? null : sig.symbol
-                                    )
-                                  }
-                                  className="px-2 py-1 rounded-md border border-slate-200 hover:bg-slate-100 text-[11px] font-semibold text-slate-700 whitespace-nowrap shrink-0 cursor-pointer"
-                                >
-                                  {isExpanded ? 'بستن' : 'جزئیات'}
-                                </button>
-                                {(isBuy || isSell) && (
-                                  <button
-                                    type="button"
-                                    onClick={() => openQuickTradeModal(sig)}
-                                    className="px-2 py-1 rounded-md bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer"
-                                  >
-                                    ثبت
-                                  </button>
-                                )}
-                              </div>
-                            </td>
-                          </tr>
-
-                          {/* Expandable Score Breakdown Drawer */}
-                          {isExpanded && (
-                            <tr className="bg-slate-50/90">
-                              <td colSpan={6} className="p-3.5 space-y-2.5">
-                                {sig.unifiedBreakdown && (
-                                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
-                                    <div className="bg-white rounded-md p-2.5">
-                                      <div className="text-slate-500">عمق دماسنج (۰–۵۰)</div>
-                                      <div dir="ltr" className="font-mono tabular-nums font-bold text-slate-900 mt-0.5">
-                                        {sig.unifiedBreakdown.thermometerDepthPts.toFixed(1)} / 50
-                                      </div>
-                                    </div>
-                                    <div className="bg-white rounded-md p-2.5">
-                                      <div className="text-slate-500">جاماندگی طلا / GSR (۰–۲۰)</div>
-                                      <div dir="ltr" className="font-mono tabular-nums font-bold text-slate-900 mt-0.5">
-                                        {sig.unifiedBreakdown.goldRelativeLagPts.toFixed(1)} / 20
-                                      </div>
-                                    </div>
-                                    <div className="bg-white rounded-md p-2.5">
-                                      <div className="text-slate-500">تایید Lévy Area (۰–۱۵)</div>
-                                      <div dir="ltr" className="font-mono tabular-nums font-bold text-slate-900 mt-0.5">
-                                        {sig.unifiedBreakdown.levyAreaConfirmPts.toFixed(1)} / 15
-                                      </div>
-                                    </div>
-                                    <div className="bg-white rounded-md p-2.5">
-                                      <div className="text-slate-500">ریزساختار OWN (۰–۱۵)</div>
-                                      <div dir="ltr" className="font-mono tabular-nums font-bold text-slate-900 mt-0.5">
-                                        {sig.unifiedBreakdown.ownMicrostructurePts.toFixed(1)} / 15
-                                      </div>
-                                    </div>
-                                  </div>
-                                )}
-                                {sig.antiTrapVetoed && sig.antiTrapReasonFa && (
-                                  <div className="flex items-center gap-2 text-xs text-rose-800 font-semibold">
-                                    <ShieldAlert className="w-4 h-4 shrink-0" />
-                                    <span>{sig.antiTrapReasonFa}</span>
-                                  </div>
-                                )}
-                                <div className="text-xs text-slate-600 leading-5">
-                                  {sig.rationaleFa}
-                                </div>
-                              </td>
-                            </tr>
-                          )}
-                        </React.Fragment>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
+          {/* Item 4: Tavafoqi vs Free USD FX Gap Brake Panel */}
+          <FxGapIntelPanel report={fxGapReport} onGoToDataTab={onGoToDataTab} />
         </div>
       )}
 
@@ -1135,6 +1038,7 @@ export default function V31CommandCenter({
       {activeWorkspaceTab === 'audit' && (
         <div className="space-y-5" data-testid="v32-audit-view">
           {!auditBundle ? (
+            <>
             <section className="bg-white border border-slate-200 rounded-xl p-8 text-center space-y-3">
               <AlertTriangle className="w-7 h-7 text-amber-600 mx-auto" />
               <h3 className="text-sm font-bold text-slate-900">در انتظار بارگذاری فایل‌های واقعی بازار</h3>
@@ -1150,6 +1054,11 @@ export default function V31CommandCenter({
                 <span>بارگذاری فایل‌های واقعی</span>
               </button>
             </section>
+            <ExecutionAuditJournalPanel
+              audit={executionAudit}
+              onGoToDeskTab={() => setActiveWorkspaceTab('desk')}
+            />
+            </>
           ) : (
             <>
               {/* Key Performance Comparison Strip */}
@@ -1333,6 +1242,12 @@ export default function V31CommandCenter({
                   </div>
                 )}
               </section>
+
+              {/* Item 5: Real Execution vs Theoretical Backtest Audit Journal */}
+              <ExecutionAuditJournalPanel
+                audit={executionAudit}
+                onGoToDeskTab={() => setActiveWorkspaceTab('desk')}
+              />
 
               {/* Compact Control Checkboxes Panel */}
               <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">

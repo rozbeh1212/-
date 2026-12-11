@@ -782,8 +782,13 @@ export default function ExecutionTimingAdvisorCard({
   const dataSourceLabel =
     liveSnapshot?.status === 'LIVE' ||
     liveSnapshot?.status === 'PARTIAL' ||
-    matchedLiveQuote?.source === 'TSETMC_LIVE'
-      ? 'تابلوی زنده TSETMC'
+    matchedLiveQuote?.source === 'TSETMC_LIVE' ||
+    matchedLiveQuote?.source === 'TSETMC_SCRAPE' ||
+    matchedLiveQuote?.source === 'GOOGLE_SEARCH_LIVE' ||
+    matchedLiveQuote?.source === 'CACHED_LIVE_SNAPSHOT'
+      ? matchedLiveQuote?.source === 'GOOGLE_SEARCH_LIVE'
+        ? 'تابلوی زنده (جستجوی گوگل)'
+        : 'تابلوی زنده TSETMC'
       : localStats.latestPriceRial > 0
       ? 'دیتای فایل بارگذاری‌شده'
       : 'در انتظار مظنه زنده';

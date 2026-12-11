@@ -1976,12 +1976,18 @@ export function evaluateBankerV31Signals(
 
     const explicitNav = options.explicitNavBySymbol?.[sym];
     if (explicitNav && explicitNav > 0) {
-      navDiscountPct = Number((((priceToman - explicitNav) / explicitNav) * 100).toFixed(2));
-      navSource = 'LIVE_NAV';
+      const pct = ((priceToman - explicitNav) / explicitNav) * 100;
+      if (Number.isFinite(pct) && Math.abs(pct) <= 65) {
+        navDiscountPct = Number(pct.toFixed(2));
+        navSource = 'LIVE_NAV';
+      }
     } else if (liveQ?.navRial && liveQ.navRial > 0) {
       const liveNavToman = liveQ.navRial / 10;
-      navDiscountPct = Number((((priceToman - liveNavToman) / liveNavToman) * 100).toFixed(2));
-      navSource = 'LIVE_NAV';
+      const pct = ((priceToman - liveNavToman) / liveNavToman) * 100;
+      if (Number.isFinite(pct) && Math.abs(pct) <= 65) {
+        navDiscountPct = Number(pct.toFixed(2));
+        navSource = 'LIVE_NAV';
+      }
     }
 
     const thermo = rec.thermometer[idx];
@@ -2772,17 +2778,23 @@ export function evaluateBankerV31Signals(
       for (const sSym of cache.symbols) {
         const sRec = cache.bySymbol[sSym];
         if (!sRec || (sRec.cluster !== 'SILVER_ETF' && !isSilverSymbol(sSym))) continue;
-        const sPx = sRec.price[idx];
+        const sLiveQ = quoteBySym.get(sSym);
+        const sPx =
+          sLiveQ?.lastPriceToman && sLiveQ.lastPriceToman > 0
+            ? sLiveQ.lastPriceToman
+            : sRec.price[idx];
         if (!(sPx > 0)) continue;
         let sNavDisc = sRec.navDiscountPct[idx];
         let sHasRealNav = sRec.navSourceCode[idx] === 2;
-        const sLiveQ = quoteBySym.get(sSym);
         const sLiveNav =
           options.explicitNavBySymbol?.[sSym] ??
           (sLiveQ?.navRial && sLiveQ.navRial > 0 ? sLiveQ.navRial / 10 : undefined);
         if (sLiveNav && sLiveNav > 0) {
-          sNavDisc = Number((((sPx - sLiveNav) / sLiveNav) * 100).toFixed(2));
-          sHasRealNav = true;
+          const sPct = ((sPx - sLiveNav) / sLiveNav) * 100;
+          if (Number.isFinite(sPct) && Math.abs(sPct) <= 65) {
+            sNavDisc = Number(sPct.toFixed(2));
+            sHasRealNav = true;
+          }
         }
         silverPeers.push({
           symbol: sSym,

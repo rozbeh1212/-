@@ -485,9 +485,25 @@ export function sanitizeSplitAndDps(
     const adjHigh = scaledHigh * ratioToAdj;
     const adjLow = scaledLow * ratioToAdj;
 
+    let scaledNav: number | undefined;
+    if (p.nav !== undefined && Number.isFinite(p.nav) && p.nav > 0) {
+      let navPreAdjScale = 1.0;
+      if (Math.abs(ratioToAdj - 1) > 0.05 && safeFinal > 0 && safeAdjFinal > 0) {
+        const distToFinal = Math.abs(p.nav - safeFinal) / safeFinal;
+        const distToAdj = Math.abs(p.nav - safeAdjFinal) / safeAdjFinal;
+        navPreAdjScale = distToAdj + 0.05 < distToFinal ? 1.0 : ratioToAdj;
+      }
+      scaledNav = p.nav * navPreAdjScale * unadjGapScale;
+    }
+
     const rangePct = scaledFinal > 0 ? (scaledHigh - scaledLow) / scaledFinal : 0;
     const isLockedQueue =
       p.volume === 0 || (rangePct < 0.0008 && p.volume < 250_000);
+
+    const rawBoardOpen = p.open > 0 ? p.open : safeFinal;
+    const rawBoardHigh = p.high > 0 ? p.high : safeFinal;
+    const rawBoardLow = p.low > 0 ? p.low : safeFinal;
+    const rawBoardClose = p.close > 0 ? p.close : safeFinal;
 
     result.push({
       ...p,
@@ -498,6 +514,7 @@ export function sanitizeSplitAndDps(
       final: scaledFinal,
       adjFinal: scaledAdjFinal,
       volume: scaledVolume,
+      ...(scaledNav !== undefined ? { nav: scaledNav } : {}),
       retailBuyVol: own?.retailBuyVol ?? 0,
       instBuyVol: own?.instBuyVol ?? 0,
       retailSellVol: own?.retailSellVol ?? 0,
@@ -515,10 +532,89 @@ export function sanitizeSplitAndDps(
       isMajmaEvent,
       dpsAmount,
       unadjustedJumpFlag,
+      rawBoardOpen,
+      rawBoardHigh,
+      rawBoardLow,
+      rawBoardClose,
+      rawBoardFinal: safeFinal,
+      boardScaleFactor: unadjGapScale,
     });
   }
 
   return result;
+}
+
+/**
+ * Reconstructs `boardScaleFactor` (`unadjGapScale`) and true unscaled Tehran board prices
+ * (`rawBoard*`) for legacy `SanitizedBar[]` arrays that were persisted to IndexedDB before
+ * those fields existed.
+ *
+ * Mathematical proof:
+ *   sanitizeSplitAndDps sets `adjFactor = ratioToAdj * cumulativeFactor * unadjGapScale`,
+ *   where `ratioToAdj = adjFinal / final` (invariant under scaling) and `cumulativeFactor`
+ *   updates exclusively on bars with `isMajmaEvent === true`.
+ *   Therefore `unadjGapScale = adjFactor / (ratioToAdj * cumulativeFactor)` is exact even
+ *   for already-persisted archives without requiring the user to re-upload their Telegram ZIP.
+ */
+export function backfillBoardScaleMetadata(bars: SanitizedBar[]): SanitizedBar[] {
+  if (!Array.isArray(bars) || bars.length === 0) return bars;
+  const needsBackfill = bars.some(
+    (b) =>
+      !(Number.isFinite(b.rawBoardFinal) && (b.rawBoardFinal ?? 0) > 0) ||
+      !(Number.isFinite(b.boardScaleFactor) && (b.boardScaleFactor ?? 0) > 0)
+  );
+  if (!needsBackfill) return bars;
+
+  let cumulativeFactor = 1.0;
+  let prevRatioToAdj = 1.0;
+
+  return bars.map((bar, idx) => {
+    const safeFinal = Number.isFinite(bar.final) && bar.final > 0 ? bar.final : bar.close;
+    const safeAdjFinal =
+      Number.isFinite(bar.adjFinal) && bar.adjFinal > 0 ? bar.adjFinal : safeFinal;
+    const ratioToAdj = safeFinal > 0 ? safeAdjFinal / safeFinal : 1.0;
+
+    if (idx > 0 && bar.isMajmaEvent && prevRatioToAdj > 0 && ratioToAdj > 0) {
+      cumulativeFactor *= ratioToAdj / prevRatioToAdj;
+    }
+    prevRatioToAdj = ratioToAdj > 0 ? ratioToAdj : 1.0;
+
+    if (
+      Number.isFinite(bar.rawBoardFinal) &&
+      (bar.rawBoardFinal ?? 0) > 0 &&
+      Number.isFinite(bar.boardScaleFactor) &&
+      (bar.boardScaleFactor ?? 0) > 0
+    ) {
+      return bar;
+    }
+
+    const denom = ratioToAdj * cumulativeFactor;
+    const rawScale =
+      Number.isFinite(bar.adjFactor) && bar.adjFactor > 0 && denom > 0
+        ? bar.adjFactor / denom
+        : 1.0;
+    const scale =
+      Number.isFinite(rawScale) && rawScale > 0.05 && Math.abs(rawScale - 1) >= 0.02
+        ? rawScale
+        : 1.0;
+
+    const inv = scale > 0 ? 1 / scale : 1;
+    const rawFinal = safeFinal * inv;
+    const rawClose = (bar.close > 0 ? bar.close : safeFinal) * inv;
+    const rawOpen = (bar.open > 0 ? bar.open : safeFinal) * inv;
+    const rawHigh = (bar.high > 0 ? bar.high : safeFinal) * inv;
+    const rawLow = (bar.low > 0 ? bar.low : safeFinal) * inv;
+
+    return {
+      ...bar,
+      rawBoardOpen: rawOpen,
+      rawBoardHigh: rawHigh,
+      rawBoardLow: rawLow,
+      rawBoardClose: rawClose,
+      rawBoardFinal: rawFinal,
+      boardScaleFactor: scale,
+    };
+  });
 }
 
 export function runPreExecutionSanityGuard(

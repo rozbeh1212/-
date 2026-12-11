@@ -5,6 +5,8 @@ import {
 } from '@/lib/quant/telegramSync';
 import { importVaultFromJson } from '@/lib/quant/pmsEngine';
 
+export const dynamic = 'force-dynamic';
+
 export async function POST(req: NextRequest) {
   try {
     const body = (await req.json().catch(() => ({}))) as {

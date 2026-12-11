@@ -87,6 +87,37 @@ export class TelegramSyncError extends Error {
   }
 }
 
+const TELEGRAM_FETCH_TIMEOUT_MS = 25_000;
+
+async function fetchWithTimeout(
+  fetchImpl: typeof fetch,
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = TELEGRAM_FETCH_TIMEOUT_MS
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetchImpl(url, {
+      ...init,
+      signal: init.signal ?? controller.signal,
+    });
+  } catch (err) {
+    if (err instanceof TelegramSyncError) throw err;
+    const isAbort =
+      err instanceof Error &&
+      (err.name === 'AbortError' || err.message.toLowerCase().includes('abort'));
+    throw new TelegramSyncError(
+      isAbort
+        ? 'مهلت پاسخ‌گویی سرور تلگرام به پایان رسید (Timeout). لطفاً دوباره تلاش کنید.'
+        : `خطای شبکه در ارتباط با سرور تلگرام: ${err instanceof Error ? err.message : 'اتصال برقرار نشد'}`,
+      isAbort ? 504 : 502
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function extractSyncFileIdFromText(text?: string): string | undefined {
   if (!text) return undefined;
   const match = text.match(/SYNC_FILE_ID\s*[:=]\s*([^\s]+)/i);
@@ -111,7 +142,7 @@ export async function downloadTelegramArchiveBuffer(
     if (!zipUrl.startsWith('https://')) {
       throw new TelegramSyncError('آدرس مستقیم فایل ZIP باید با https:// شروع شود.', 400);
     }
-    const upstream = await fetchImpl(zipUrl, { cache: 'no-store' });
+    const upstream = await fetchWithTimeout(fetchImpl, zipUrl, { cache: 'no-store' });
     if (!upstream.ok) {
       throw new TelegramSyncError(`خطا در دریافت فایل از آدرس (${upstream.status})`, 502);
     }
@@ -142,7 +173,7 @@ export async function downloadTelegramArchiveBuffer(
     const getChatUrl = `https://api.telegram.org/bot${encodeURIComponent(
       token
     )}/getChat?chat_id=${encodeURIComponent(chatId)}`;
-    const chatRes = await fetchImpl(getChatUrl, { cache: 'no-store' });
+    const chatRes = await fetchWithTimeout(fetchImpl, getChatUrl, { cache: 'no-store' });
     const chatJson = (await chatRes.json().catch(() => ({}))) as TgChatResponse;
 
     if (chatRes.ok && chatJson.ok && chatJson.result?.pinned_message) {
@@ -166,7 +197,7 @@ export async function downloadTelegramArchiveBuffer(
       const updatesUrl = `https://api.telegram.org/bot${encodeURIComponent(
         token
       )}/getUpdates?limit=50`;
-      const updatesRes = await fetchImpl(updatesUrl, { cache: 'no-store' });
+      const updatesRes = await fetchWithTimeout(fetchImpl, updatesUrl, { cache: 'no-store' });
       const updatesJson = (await updatesRes.json().catch(() => ({}))) as TgUpdatesResponse;
 
       if (!updatesRes.ok || !updatesJson.ok) {
@@ -227,7 +258,7 @@ export async function downloadTelegramArchiveBuffer(
   const getFileUrl = `https://api.telegram.org/bot${encodeURIComponent(
     token
   )}/getFile?file_id=${encodeURIComponent(resolvedFileId)}`;
-  const fileMetaRes = await fetchImpl(getFileUrl, { cache: 'no-store' });
+  const fileMetaRes = await fetchWithTimeout(fetchImpl, getFileUrl, { cache: 'no-store' });
   const fileMetaJson = (await fileMetaRes.json().catch(() => ({}))) as TgGetFileResponse;
 
   if (!fileMetaRes.ok || !fileMetaJson.ok || !fileMetaJson.result?.file_path) {
@@ -240,7 +271,7 @@ export async function downloadTelegramArchiveBuffer(
 
   const filePath = fileMetaJson.result.file_path;
   const downloadUrl = `https://api.telegram.org/file/bot${encodeURIComponent(token)}/${filePath}`;
-  const fileRes = await fetchImpl(downloadUrl, { cache: 'no-store' });
+  const fileRes = await fetchWithTimeout(fetchImpl, downloadUrl, { cache: 'no-store' });
   if (!fileRes.ok) {
     throw new TelegramSyncError(`خطا در دانلود باینری فایل از تلگرام (${fileRes.status})`, 502);
   }
@@ -332,7 +363,7 @@ export async function sendVaultBackupToTelegram(
   }
 
   const url = `https://api.telegram.org/bot${encodeURIComponent(token)}/sendDocument`;
-  const res = await fetchImpl(url, {
+  const res = await fetchWithTimeout(fetchImpl, url, {
     method: 'POST',
     body: form,
     cache: 'no-store',

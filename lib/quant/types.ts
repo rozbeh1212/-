@@ -184,6 +184,14 @@ export interface SanitizedBar extends RawPriceRow {
   isMajmaEvent: boolean;
   dpsAmount: number;
   unadjustedJumpFlag: boolean;
+  /** True unscaled Tehran board prices prior to forward split-gap continuity scaling (`unadjGapScale`) */
+  rawBoardOpen?: number;
+  rawBoardHigh?: number;
+  rawBoardLow?: number;
+  rawBoardClose?: number;
+  rawBoardFinal?: number;
+  /** Cumulative forward split-gap continuity multiplier (`unadjGapScale`, 1.0 unless unadjusted split occurred, e.g. 5.0 after 5:1 ETF split) */
+  boardScaleFactor?: number;
 }
 
 export interface IndicatorSnapshot {
