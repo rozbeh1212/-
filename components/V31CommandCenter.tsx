@@ -56,33 +56,15 @@ import type {
   AcademicOverlayConfig,
   UnifiedAcademicOverlayResult,
 } from '@/lib/quant/unifiedAcademicOverlay';
-import { dynamicWithRetry } from '@/lib/dynamicWithRetry';
 import FxGapIntelPanel from './FxGapIntelPanel';
-
-const AcademicOverlayControlPanel = dynamicWithRetry(
-  () => import('./AcademicOverlayControlPanel')
-);
-const BucketFluctuationRechartsPanel = dynamicWithRetry(
-  () => import('./BucketFluctuationRechartsPanel')
-);
-const BullionStatArbBacktestPanel = dynamicWithRetry(
-  () => import('./BullionStatArbBacktestPanel')
-);
-const DrawdownRiskAttributionD3 = dynamicWithRetry(
-  () => import('./DrawdownRiskAttributionD3')
-);
-const ExecutionAuditJournalPanel = dynamicWithRetry(
-  () => import('./ExecutionAuditJournalPanel')
-);
-const FourPillarQuantLabPanel = dynamicWithRetry(
-  () => import('./FourPillarQuantLabPanel')
-);
-const IranQuantLoopholeLab = dynamicWithRetry(
-  () => import('./IranQuantLoopholeLab')
-);
-const SymbolBubbleMathLab = dynamicWithRetry(
-  () => import('./SymbolBubbleMathLab')
-);
+import AcademicOverlayControlPanel from './AcademicOverlayControlPanel';
+import BucketFluctuationRechartsPanel from './BucketFluctuationRechartsPanel';
+import BullionStatArbBacktestPanel from './BullionStatArbBacktestPanel';
+import DrawdownRiskAttributionD3 from './DrawdownRiskAttributionD3';
+import ExecutionAuditJournalPanel from './ExecutionAuditJournalPanel';
+import FourPillarQuantLabPanel from './FourPillarQuantLabPanel';
+import IranQuantLoopholeLab from './IranQuantLoopholeLab';
+import SymbolBubbleMathLab from './SymbolBubbleMathLab';
 
 export interface V31CommandCenterProps {
   ctx: PrecomputedMarket;

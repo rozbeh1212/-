@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { AlertTriangle, RotateCcw } from 'lucide-react';
+import { isChunkLikeError } from '@/lib/dynamicWithRetry';
 
 interface WidgetErrorBoundaryProps {
   titleFa: string;
@@ -11,6 +12,7 @@ interface WidgetErrorBoundaryProps {
 interface WidgetErrorBoundaryState {
   hasError: boolean;
   errorMessage: string;
+  isChunkError: boolean;
 }
 
 /**
@@ -23,13 +25,17 @@ export default class WidgetErrorBoundary extends React.Component<
 > {
   constructor(props: WidgetErrorBoundaryProps) {
     super(props);
-    this.state = { hasError: false, errorMessage: '' };
+    this.state = { hasError: false, errorMessage: '', isChunkError: false };
   }
 
   static getDerivedStateFromError(error: Error): WidgetErrorBoundaryState {
+    const chunkErr = isChunkLikeError(error);
     return {
       hasError: true,
-      errorMessage: error?.message || 'خطای غیرمنتظره در نمایش این بخش',
+      isChunkError: chunkErr,
+      errorMessage: chunkErr
+        ? 'بروزرسانی فایل‌های برنامه تشخیص داده شد — برای همگام‌سازی کامل صفحه را مجدداً بارگذاری کنید.'
+        : error?.message || 'خطای غیرمنتظره در نمایش این بخش',
     };
   }
 
@@ -38,7 +44,11 @@ export default class WidgetErrorBoundary extends React.Component<
   }
 
   handleReset = () => {
-    this.setState({ hasError: false, errorMessage: '' });
+    if (this.state.isChunkError && typeof window !== 'undefined') {
+      window.location.reload();
+      return;
+    }
+    this.setState({ hasError: false, errorMessage: '', isChunkError: false });
   };
 
   render() {

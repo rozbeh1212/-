@@ -80,7 +80,6 @@ import {
   evaluateAcademicOverlayLiveSignals,
   sanitizeAcademicOverlayConfig,
 } from '@/lib/quant/unifiedAcademicOverlay';
-import { dynamicWithRetry } from '@/lib/dynamicWithRetry';
 import type {
   AdvisorExternalOrderRequest,
   AdvisorSignalPreset,
@@ -117,29 +116,20 @@ import V31CommandCenter from './V31CommandCenter';
 import WidgetErrorBoundary from './WidgetErrorBoundary';
 import { BankerGlossaryProvider, GlossaryTriggerButton } from './BankerGlossaryProvider';
 
-const AcademicOverlayControlPanel = dynamicWithRetry(
-  () => import('./AcademicOverlayControlPanel')
-);
-const BacktestReportsView = dynamicWithRetry(() => import('./BacktestReportsView'));
-const ColabExportView = dynamicWithRetry(() => import('./ColabExportView'));
-const DataRegistryView = dynamicWithRetry(() => import('./DataRegistryView'));
-const ExecutionTimingAdvisorCard = dynamicWithRetry(
-  () => import('./ExecutionTimingAdvisorCard')
-);
-const LivePmsView = dynamicWithRetry(() => import('./LivePmsView'));
-const MarketAndChartView = dynamicWithRetry(() => import('./MarketAndChartView'));
-const PortfolioRiskMetricsCard = dynamicWithRetry(
-  () => import('./PortfolioRiskMetricsCard')
-);
-const ScenarioComparisonView = dynamicWithRetry(
-  () => import('./ScenarioComparisonView')
-);
-const StrategyDiagnosticsPanel = dynamicWithRetry(
-  () => import('./StrategyDiagnosticsPanel')
-);
-const StrategyReturnsChart = dynamicWithRetry(() => import('./StrategyReturnsChart'));
-const TodayCockpitView = dynamicWithRetry(() => import('./TodayCockpitView'));
-const PaperTradingView = dynamicWithRetry(() => import('./PaperTradingView'));
+import AcademicOverlayControlPanel from './AcademicOverlayControlPanel';
+import BacktestReportsView from './BacktestReportsView';
+import ColabExportView from './ColabExportView';
+import DataRegistryView from './DataRegistryView';
+import ExecutionTimingAdvisorCard from './ExecutionTimingAdvisorCard';
+import LivePmsView from './LivePmsView';
+import MarketAndChartView from './MarketAndChartView';
+import PortfolioRiskMetricsCard from './PortfolioRiskMetricsCard';
+import ScenarioComparisonView from './ScenarioComparisonView';
+import StrategyDiagnosticsPanel from './StrategyDiagnosticsPanel';
+import StrategyReturnsChart from './StrategyReturnsChart';
+import TodayCockpitView from './TodayCockpitView';
+import PaperTradingView from './PaperTradingView';
+import FourLayerSwingBacktestPanel from './FourLayerSwingBacktestPanel';
 
 export type WorkspaceUiMode = 'simple' | 'pro';
 
@@ -150,6 +140,7 @@ type TabId =
   | 'execution'
   | 'pms'
   | 'market'
+  | 'swing4l'
   | 'reports'
   | 'scenarios'
   | 'data'
@@ -174,6 +165,12 @@ const QUANT_LAB_NAV_ITEMS: {
   descFa: string;
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
+  {
+    id: 'swing4l',
+    label: 'بکتست ۴ لایه نوسان‌گیری',
+    descFa: 'حجم‌ساعت ۳×ADV، کایل، وتوی هم‌وزن، کلی و خروج پیش‌دستانه روی دیتای تلگرام',
+    icon: Sparkles,
+  },
   {
     id: 'reports',
     label: 'گزارش بکتست و نمودار V32.0',
@@ -200,7 +197,7 @@ const QUANT_LAB_NAV_ITEMS: {
   },
 ];
 
-const QUANT_LAB_IDS = new Set<TabId>(['reports', 'scenarios', 'data', 'colab']);
+const QUANT_LAB_IDS = new Set<TabId>(['swing4l', 'reports', 'scenarios', 'data', 'colab']);
 
 const INITIAL_BACKTEST_FLAGS: FeatureFlags = {
   ...DEFAULT_FEATURE_FLAGS,
@@ -1922,6 +1919,18 @@ export default function BankerWorkspace() {
           )}
 
           {/* QUANT LAB TABS */}
+          {activeTab === 'swing4l' && (
+            <WidgetErrorBoundary titleFa="بکتست و پروتکل ۴ لایه نوسان‌گیری میا‌ن‌مدت">
+              <FourLayerSwingBacktestPanel
+                ctx={marketCtx}
+                liveQuotes={tsetmcFeed.quotes}
+                activePortfolioEquityToman={activePaperVal.totalEquityToman}
+                onGoToDataTab={() => navigateToTab('data')}
+                onSendToExecutionAdvisor={handleSendToExecutionAdvisor}
+              />
+            </WidgetErrorBoundary>
+          )}
+
           {activeTab === 'reports' && (
             <div className="space-y-5">
               <WidgetErrorBoundary titleFa="گزارش‌های بک‌تست و آزمون آماری">
